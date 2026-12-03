@@ -1,0 +1,10 @@
+format=2
+artifact=launcher
+platform=windows
+version=0.1.21
+sha256=27313b8d3f68230aa799feec440497046b527e9edc1213e8f4a6032cace6d81a
+size=51396624
+runtime=b4c580920f45bb32ef1dbeb041980b147585eda407c3e1d46a21557464cfd6ef
+launcherJar=a91d4ed18d49076368ca2b1ea4b92f3d118ed992d9904b43e780d3c11ed990bc
+launcherExe=06449d25ec03f9bc86a117476ab53c6e7ccd19da413095fe8083b508ac39aca9
+keyId=pc-pilot-2
