@@ -5,6 +5,32 @@ import { DiscordMark, MatrixBrand } from "@/components/nav";
 import { readInviteUrl, startPath } from "@/lib/matrix-web/auth";
 
 export const metadata: Metadata = {
+  title: { absolute: "MATRIX" },
+  description: "The next generation of Old School RuneScape mobile clients.",
+  alternates: { canonical: "https://matrixclient.net" },
+  openGraph: {
+    title: "MATRIX",
+    description: "The next generation of Old School RuneScape mobile clients.",
+    siteName: "MATRIX",
+    url: "https://matrixclient.net",
+    type: "website",
+    images: [{
+      url: "https://www.matrixclient.net/social/matrix-preview-v1.jpg",
+      width: 1200,
+      height: 630,
+      type: "image/jpeg",
+      alt: "MATRIX wordmark and emerald hooded mascot against a dark background with subtle green binary code rain.",
+    }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "MATRIX",
+    description: "The next generation of Old School RuneScape mobile clients.",
+    images: [{
+      url: "https://www.matrixclient.net/social/matrix-preview-v1.jpg",
+      alt: "MATRIX wordmark and emerald hooded mascot against a dark background with subtle green binary code rain.",
+    }],
+  },
   robots: { index: true, follow: true },
 };
 
