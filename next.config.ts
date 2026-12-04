@@ -12,9 +12,9 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
-        source: "/matrix-releases/:feed(pc-pilot|pc-pilot-v2)/artifacts/:sha([0-9a-f]{64}).msi",
+        source: "/matrix-releases/pc-pilot-v2/artifacts/:sha([0-9a-f]{64}).msi",
         destination:
-          "https://eag9oedi9a2qu4zn.public.blob.vercel-storage.com/matrix-launchers/:feed/artifacts/:sha.msi",
+          "https://eag9oedi9a2qu4zn.public.blob.vercel-storage.com/matrix-launchers/pc-pilot-v2/artifacts/:sha.msi",
       },
     ];
   },
