@@ -79,8 +79,9 @@ export async function joinGuild(
 export async function getGuildMember(
   discordUserId: string
 ): Promise<DiscordMember | null> {
+  const guildId = env.DISCORD_READ_ONLY_AUTH_GUILD_ID || env.DISCORD_GUILD_ID;
   const res = await fetch(
-    `${API}/guilds/${env.DISCORD_GUILD_ID}/members/${discordUserId}`,
+    `${API}/guilds/${guildId}/members/${discordUserId}`,
     { headers: botHeaders(), cache: "no-store" }
   );
   if (res.status === 404) return null;
@@ -149,7 +150,7 @@ export function buildOAuthUrl(state: string): string {
     client_id: env.DISCORD_CLIENT_ID,
     redirect_uri: `${env.APP_URL}/api/auth/callback/discord`,
     response_type: "code",
-    scope: "identify email guilds guilds.join",
+    scope: env.DISCORD_READ_ONLY_AUTH_GUILD_ID ? "identify email" : "identify email guilds guilds.join",
     state,
     prompt: "consent",
   });

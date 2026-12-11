@@ -37,6 +37,9 @@ export const env = {
   get DISCORD_GUILD_ID() {
     return req("DISCORD_GUILD_ID");
   },
+  get DISCORD_READ_ONLY_AUTH_GUILD_ID() {
+    return opt("DISCORD_READ_ONLY_AUTH_GUILD_ID").trim();
+  },
   get DISCORD_CUSTOMER_ROLE_ID() {
     return req("DISCORD_CUSTOMER_ROLE_ID");
   },
