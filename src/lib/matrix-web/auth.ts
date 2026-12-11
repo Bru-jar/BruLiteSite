@@ -8,6 +8,7 @@ export const betaPath = "/beta";
 export const startPath = "/auth/matrix/start";
 export const signOutPath = "/auth/matrix/signout";
 export const callbackPath = "/matrix/oauth/callback";
+export const scriptAdminPath = "/matrix/scripts";
 export const sessionCookie = "__Host-matrix-web";
 export const oauthCookie = "__Host-matrix-web-oauth";
 export const sessionSeconds = 3600;
@@ -27,21 +28,25 @@ export function readInviteUrl(env: Env = process.env) {
 
 export function readWebConfig(env: Env = process.env) {
   const origin = env.MATRIX_WEB_ORIGIN?.trim().replace(/\/$/, "");
+  const callbackOrigin = env.MATRIX_WEB_CALLBACK_ORIGIN?.trim().replace(/\/$/, "") || origin;
   const clientId = env.MATRIX_WEB_DISCORD_CLIENT_ID?.trim();
   const clientSecret = env.MATRIX_WEB_DISCORD_CLIENT_SECRET?.trim();
   const database = env.MATRIX_WEB_DATABASE_URL?.trim();
   const guildId = env.MATRIX_WEB_DISCORD_GUILD_ID?.trim();
   const botToken = env.MATRIX_WEB_DISCORD_BOT_TOKEN?.trim();
-  if (!origin || !isDiscordId(clientId) || !clientSecret || !database ||
+  if (!origin || !callbackOrigin || !isDiscordId(clientId) || !clientSecret || !database ||
       !isDiscordId(guildId) || !botToken || !readInviteUrl(env)) return null;
   try {
     const url = new URL(origin);
     if (origin !== url.origin || (url.protocol !== "https:" &&
         !(url.protocol === "http:" && url.hostname === "localhost"))) return null;
+    if (callbackOrigin !== origin &&
+        (url.protocol !== "https:" || !url.hostname.startsWith("www.") || url.port ||
+         callbackOrigin !== "https://" + url.hostname.slice(4))) return null;
   } catch {
     return null;
   }
-  return { origin, clientId, clientSecret, database, guildId, botToken };
+  return { origin, callbackOrigin, clientId, clientSecret, database, guildId, botToken };
 }
 
 export type WebConfig = NonNullable<ReturnType<typeof readWebConfig>>;
@@ -53,12 +58,12 @@ export function stateFor(config: WebConfig, attempt: string) {
 }
 
 export function verifyAttempt(config: WebConfig, attempt: string, state: string) {
-  const match = /^(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(attempt);
+  const match = /^(\d{10})\.([A-Za-z0-9_-]{43})(\.scripts)?$/.exec(attempt);
   if (!match || !tokenPattern.test(state)) return null;
   const age = Math.floor(Date.now() / 1000) - Number(match[1]);
   if (age < 0 || age >= oauthSeconds) return null;
   return timingSafeEqual(Buffer.from(state), Buffer.from(stateFor(config, attempt)))
-    ? match[2]
+    ? { verifier: match[2], destination: match[3] ? scriptAdminPath : betaPath }
     : null;
 }
 

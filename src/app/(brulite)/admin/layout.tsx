@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireAdminPage } from "@/lib/admin-page";
+import { readScriptAdminRole } from "@/lib/matrix-web/script-admin";
 import type { ReactNode } from "react";
 
 const adminLinks = [
@@ -9,7 +10,6 @@ const adminLinks = [
   { href: "/admin/products", label: "Products" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/releases", label: "Releases" },
-  { href: "/admin/matrix-scripts", label: "Matrix scripts" },
 ];
 
 export default async function AdminLayout({
@@ -18,11 +18,14 @@ export default async function AdminLayout({
   children: ReactNode;
 }) {
   await requireAdminPage();
+  const links = process.env.VERCEL_ENV === "production" || readScriptAdminRole()
+    ? adminLinks
+    : [...adminLinks, { href: "/admin/matrix-scripts", label: "Matrix scripts" }];
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
       <div className="mb-8 flex flex-wrap gap-2">
-        {adminLinks.map((l) => (
+        {links.map((l) => (
           <Link
             key={l.href}
             href={l.href}

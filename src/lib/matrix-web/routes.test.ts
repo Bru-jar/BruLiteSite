@@ -4,10 +4,11 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
   betaPath, callbackPath, hash, oauthCookie, readBetaAccess, readInviteUrl,
-  readWebConfig, sessionCookie, webSessions,
+  readWebConfig, scriptAdminPath, sessionCookie, startPath, webSessions,
 } from "./auth";
 import { discord } from "./discord";
 import { finishOAuth, signOut, startOAuth } from "./routes";
+import { readScriptStaff } from "./script-admin";
 
 const member = "222222222222222222";
 const nonMember = "333333333333333333";
@@ -32,8 +33,10 @@ beforeAll(async () => {
 });
 afterAll(() => pg.close());
 
-function start() {
-  const response = startOAuth(new NextRequest(config.origin + "/auth/matrix/start"), config);
+function start(next?: string) {
+  const url = new URL(startPath, config.origin);
+  if (next) url.searchParams.set("next", next);
+  const response = startOAuth(new NextRequest(url), config);
   expect(response.status).toBe(303);
   const authorize = new URL(response.headers.get("location")!);
   expect(authorize.origin).toBe(discord);
@@ -49,6 +52,34 @@ function start() {
     cookie: response.cookies.get(oauthCookie)!.value,
   };
 }
+
+test("sign-in returns only to the signed Matrix script destination or the beta workspace", async () => {
+  for (const [next, expected] of [[scriptAdminPath, scriptAdminPath], ["https://other.example", betaPath]]) {
+    const attempt = start(next);
+    const response = await finishOAuth(callback(attempt.state, attempt.cookie), config, sessions(),
+      provider(member, attempt.challenge));
+    expect(response.headers.get("location")).toBe(expected);
+  }
+  const attempt = start();
+  const tampered = await finishOAuth(callback(attempt.state, attempt.cookie + ".scripts"), config, sessions(),
+    provider(member, attempt.challenge));
+  expect(tampered.headers.get("location")).toBe("/?status=expired");
+});
+
+test("script administration checks the current Matrix staff role and does not trust the prior session", async () => {
+  const roleId = "555555555555555555";
+  const staffConfig = { ...config, roleId };
+  const registry = sessions();
+  const token = await registry.create(member, "Matrix staff");
+  const lookup = (roles: string[]) => membershipLookup(member, Response.json({ roles }));
+
+  expect((await readScriptStaff(staffConfig, token, registry, lookup([roleId]))).status).toBe("allowed");
+  expect((await readScriptStaff(staffConfig, token, registry, lookup([]))).status).toBe("forbidden");
+  expect((await readScriptStaff(staffConfig, token, registry, lookup(["invalid"]))).status).toBe("unavailable");
+  const unauthenticated = lookup([roleId]);
+  expect((await readScriptStaff(staffConfig, undefined, registry, unauthenticated)).status).toBe("signed_out");
+  expect(unauthenticated).not.toHaveBeenCalled();
+});
 
 function callback(state: string, cookie?: string, issuer = discord) {
   return new NextRequest(config.origin + callbackPath + "?" + new URLSearchParams({
@@ -92,6 +123,22 @@ test("requires a Matrix web guild, bot, and valid Discord invite", () => {
   expect(readWebConfig({ ...env, MATRIX_WEB_ORIGIN: "http://example.com" })).toBeNull();
   expect(startOAuth(new NextRequest(config.origin + "/auth/matrix/start"), null)
     .headers.get("location")).toBe("/?status=unavailable");
+});
+
+test("an existing bare-domain Discord callback can return to the canonical www session origin", async () => {
+  const scoped = readWebConfig({ ...env, MATRIX_WEB_ORIGIN: "https://www.matrix.example",
+    MATRIX_WEB_CALLBACK_ORIGIN: "https://matrix.example" })!;
+  const response = startOAuth(new NextRequest(scoped.origin + startPath), scoped);
+  const authorize = new URL(response.headers.get("location")!);
+  expect(authorize.searchParams.get("redirect_uri")).toBe("https://matrix.example" + callbackPath);
+  const state = authorize.searchParams.get("state")!;
+  const verified = await finishOAuth(new NextRequest(
+    scoped.origin + callbackPath + "?" + new URLSearchParams({ state, code: "synthetic-code", iss: discord }),
+    { headers: { Cookie: oauthCookie + "=" + response.cookies.get(oauthCookie)!.value } },
+  ), scoped, sessions(scoped), provider(member, authorize.searchParams.get("code_challenge")!));
+  expect(verified.headers.get("location")).toBe(betaPath);
+  expect(verified.cookies.get(sessionCookie)?.secure).toBe(true);
+  expect(readWebConfig({ ...env, MATRIX_WEB_ORIGIN: scoped.origin, MATRIX_WEB_CALLBACK_ORIGIN: "https://other.example" })).toBeNull();
 });
 
 test("rejects mismatched, missing, expired, and wrong-issuer callbacks before contacting Discord", async () => {

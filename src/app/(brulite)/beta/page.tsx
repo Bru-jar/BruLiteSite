@@ -3,7 +3,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ArrowUpRight, Check, LogOut } from "lucide-react";
 import { Button, Card } from "@/components/ui";
-import { landingPath, readBetaAccess, readWebConfig, sessionCookie, signOutPath, startPath } from "@/lib/matrix-web/auth";
+import { landingPath, readBetaAccess, readWebConfig, scriptAdminPath, sessionCookie, signOutPath, startPath } from "@/lib/matrix-web/auth";
+import { readScriptAdminRole, readScriptStaff } from "@/lib/matrix-web/script-admin";
 
 export const metadata = { title: "Beta workspace", robots: { index: false, follow: false } };
 
@@ -16,6 +17,8 @@ export default async function MatrixBeta() {
   const access = await readBetaAccess(config, token);
   if (access.status === "signed_out") redirect(startPath);
   if (access.status !== "member") redirect(landingPath + "?status=" + access.status);
+  const roleId = readScriptAdminRole();
+  const operator = roleId && await readScriptStaff({ ...config, roleId }, token);
 
   return (
     <section className="site-container py-16 sm:py-24">
@@ -30,6 +33,8 @@ export default async function MatrixBeta() {
         </div>
       </Card>
       <div className="mt-7 flex flex-wrap items-center gap-3">
+        {operator && operator.status === "allowed" &&
+          <Link href={scriptAdminPath} className="matrix-cta matrix-cta-secondary">Manage Matrix scripts <ArrowUpRight size={16} aria-hidden="true" /></Link>}
         <Link href="/dashboard" className="matrix-cta matrix-cta-secondary">Membership dashboard <ArrowUpRight size={16} aria-hidden="true" /></Link>
         <form action={signOutPath} method="post">
           <Button variant="ghost" type="submit"><LogOut aria-hidden="true" size={17} /> Sign out of beta</Button>

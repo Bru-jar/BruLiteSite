@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  betaPath, callbackPath, hash, landingPath, oauthCookie, oauthSeconds,
-  randomToken, sessionCookie, sessionSeconds, stateFor, verifyAttempt, webSessions, type WebConfig,
+  callbackPath, hash, landingPath, oauthCookie, oauthSeconds, randomToken, scriptAdminPath,
+  sessionCookie, sessionSeconds, stateFor, verifyAttempt, webSessions, type WebConfig,
 } from "./auth";
 import { discord, discordRequest, guildMembership, isDiscordId } from "./discord";
 
@@ -22,11 +22,12 @@ function sameHost(request: NextRequest, config: WebConfig | null): config is Web
 export function startOAuth(request: NextRequest, config: WebConfig | null) {
   if (!sameHost(request, config)) return redirect(landingPath + "?status=unavailable");
   const verifier = randomToken();
-  const attempt = `${Math.floor(Date.now() / 1000)}.${verifier}`;
+  const staffDestination = request.nextUrl.searchParams.get("next") === scriptAdminPath;
+  const attempt = `${Math.floor(Date.now() / 1000)}.${verifier}${staffDestination ? ".scripts" : ""}`;
   const authorize = new URL(discord + "/oauth2/authorize");
   authorize.search = new URLSearchParams({
     client_id: config.clientId,
-    redirect_uri: config.origin + callbackPath,
+    redirect_uri: config.callbackOrigin + callbackPath,
     response_type: "code",
     scope: "identify",
     state: stateFor(config, attempt),
@@ -57,8 +58,8 @@ export async function finishOAuth(
   const [issuer, ...extraIssuers] = params.getAll("iss");
   const [code, ...extraCodes] = params.getAll("code");
   const attempt = request.cookies.get(oauthCookie)?.value;
-  const verifier = state && attempt && !extraStates.length ? verifyAttempt(config, attempt, state) : null;
-  if (!verifier || issuer !== discord || extraIssuers.length) return complete(landingPath + "?status=expired");
+  const verified = state && attempt && !extraStates.length ? verifyAttempt(config, attempt, state) : null;
+  if (!verified || issuer !== discord || extraIssuers.length) return complete(landingPath + "?status=expired");
   if (params.get("error") === "access_denied" && !params.has("code")) {
     return complete(landingPath + "?status=cancelled");
   }
@@ -71,10 +72,10 @@ export async function finishOAuth(
       body: new URLSearchParams({
         client_id: config.clientId,
         client_secret: config.clientSecret,
-        redirect_uri: config.origin + callbackPath,
+        redirect_uri: config.callbackOrigin + callbackPath,
         grant_type: "authorization_code",
         code,
-        code_verifier: verifier,
+        code_verifier: verified.verifier,
       }),
     });
     if (!tokenResponse.ok) return complete(landingPath + "?status=failed");
@@ -93,7 +94,7 @@ export async function finishOAuth(
     if (membership !== "member") return complete(landingPath + "?status=" + membership);
     const name = [identity.global_name, identity.username]
       .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-    return complete(betaPath, await sessions.create(identity.id, name?.trim().slice(0, 100) ?? "Discord user"));
+    return complete(verified.destination, await sessions.create(identity.id, name?.trim().slice(0, 100) ?? "Discord user"));
   } catch {
     return complete(landingPath + "?status=failed");
   }

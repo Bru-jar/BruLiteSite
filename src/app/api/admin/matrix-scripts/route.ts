@@ -1,10 +1,12 @@
 import { requireAdmin } from "@/lib/auth";
 import { boundedBody, privateHeaders, reply, scriptMarket, updateMarket } from "@/lib/matrix-script-market";
 import { uploadLimit } from "@/lib/matrix-script-package";
+import { readScriptAdminRole } from "@/lib/matrix-web/script-admin";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (process.env.VERCEL_ENV === "production" || readScriptAdminRole()) return reply("Not found", 404);
   try {
     if (request.headers.get("origin") !== new URL(process.env.NEXT_PUBLIC_APP_URL || request.url).origin)
       return reply("Forbidden", 403);
