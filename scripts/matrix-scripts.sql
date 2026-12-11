@@ -1,0 +1,34 @@
+CREATE SCHEMA IF NOT EXISTS matrix_scripts;
+
+CREATE TABLE IF NOT EXISTS matrix_scripts.listings (
+    id text PRIMARY KEY CHECK (id IN ('mining', 'woodcutting')),
+    published_version text
+);
+INSERT INTO matrix_scripts.listings (id) VALUES ('mining'), ('woodcutting') ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS matrix_scripts.releases (
+    script_id text NOT NULL REFERENCES matrix_scripts.listings (id),
+    version text NOT NULL,
+    digest text NOT NULL,
+    manifest_digest text NOT NULL,
+    manifest text NOT NULL,
+    signature text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (script_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS matrix_scripts.grants (
+    account_id text NOT NULL,
+    script_id text NOT NULL REFERENCES matrix_scripts.listings (id),
+    expires_at timestamptz,
+    PRIMARY KEY (account_id, script_id)
+);
+
+CREATE TABLE IF NOT EXISTS matrix_scripts.audit (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor text NOT NULL,
+    action text NOT NULL,
+    script_id text NOT NULL,
+    detail text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);

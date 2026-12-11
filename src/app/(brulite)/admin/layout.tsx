@@ -9,6 +9,7 @@ const adminLinks = [
   { href: "/admin/products", label: "Products" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/releases", label: "Releases" },
+  { href: "/admin/matrix-scripts", label: "Matrix scripts" },
 ];
 
 export default async function AdminLayout({
