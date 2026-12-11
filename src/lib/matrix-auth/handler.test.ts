@@ -138,7 +138,9 @@ test("callback, browser confirmation and token claim are separate and single use
 test("wrong account, unexpected issuer, cancelled and expired attempts stay closed", async () => {
   let pending = await start();
   let before = exchangeCalls;
-  await callback(pending.state, "https://wrong.example");
+  const failed = await callback(pending.state, "https://wrong.example");
+  expect(failed.headers.get("location")).toBe(matrixAuthPath + "/complete?result=failed");
+  expect(await (await getHandler()(request("/complete?result=failed"))).text()).toContain("Start a new sign-in in Matrix.");
   expect(exchangeCalls).toBe(before);
   expect(await (await poll(pending.handle)).text()).toBe("FAILED");
 

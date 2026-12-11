@@ -114,8 +114,14 @@ async function limitedText(body: ReadableStream<Uint8Array> | null, maxBytes: nu
 async function readDiscordJson(url: string, options: RequestInit) {
   const response = await fetch(url, { ...options, cache: "no-store", redirect: "error",
     signal: AbortSignal.timeout(8000) });
-  if (!response.ok || !response.body) throw new Error("Discord request failed");
+  if (!response.ok || !response.body) throw new DiscordRequestFailed(response.status);
   return JSON.parse(await limitedText(response.body, 16384)) as DiscordResponse;
+}
+
+class DiscordRequestFailed extends Error {
+  constructor(readonly status: number) {
+    super("Discord request failed");
+  }
 }
 
 export function matrixAuthHandler(config: Config, query: Query, discordJson: DiscordJson = readDiscordJson) {
@@ -123,6 +129,12 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
   const redirectUri = config.origin + matrixAuthPath + "/callback";
   const blind = (purpose: string, value: string) => createHmac("sha256", config.clientSecret)
     .update(purpose + "\n" + value).digest("base64url");
+
+  async function failCallback(attemptId: string, check: string, status?: number) {
+    console.warn("Matrix Discord callback failed", check, status ?? "");
+    await store.finishCallback(attemptId, "FAILED");
+    return redirect("/complete?result=failed", "");
+  }
 
   async function callback(url: URL) {
     const params = url.searchParams;
@@ -133,19 +145,20 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
     const issuer = params.getAll("iss");
     const code = params.getAll("code");
     if (issuer.length !== 1 || issuer[0] !== discord) {
-      await store.finishCallback(attempt.id, "FAILED");
-      return redirect("/complete", "");
+      return failCallback(attempt.id, issuer.length === 0 ? "missing-issuer" : "invalid-issuer");
     }
     if (params.getAll("error").length === 1 && code.length === 0) {
       await store.finishCallback(attempt.id, "CANCELLED");
       return redirect("/complete", "");
     }
 
+    if (code.length !== 1 || !/^[A-Za-z0-9._~-]{1,512}$/.test(code[0]) || params.has("error")) {
+      return failCallback(attempt.id, "invalid-code");
+    }
+
+    let check = "token-exchange";
     let identity: unknown;
     try {
-      if (code.length !== 1 || !/^[A-Za-z0-9._~-]{1,512}$/.test(code[0]) || params.has("error")) {
-        throw new Error("Invalid authorization code");
-      }
       const token = await discordJson(discord + "/api/v10/oauth2/token", {
         method: "POST",
         body: new URLSearchParams({
@@ -155,15 +168,15 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
       });
       if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token) ||
           String(token.token_type).toLowerCase() !== "bearer" || token.scope !== "identify") {
-        throw new Error("Invalid Discord token response");
+        return failCallback(attempt.id, "invalid-token-response");
       }
+      check = "identity-lookup";
       const user = await discordJson(discord + "/api/v10/users/@me", {
         headers: { Authorization: "Bearer " + token.access_token },
       });
       identity = user?.id;
-    } catch {
-      await store.finishCallback(attempt.id, "FAILED");
-      return redirect("/complete", "");
+    } catch (error) {
+      return failCallback(attempt.id, check, error instanceof DiscordRequestFailed ? error.status : undefined);
     }
     if (identity !== config.allowedUserId) {
       await store.finishCallback(attempt.id, "DENIED");
@@ -207,6 +220,9 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
       if (route === "/approve" && !url.search) return await approve(request);
       if (route === "/complete" && request.method === "GET" && !url.search) {
         return reply(200, "Return to Matrix to see the sign-in result. You can close this tab.");
+      }
+      if (route === "/complete" && request.method === "GET" && url.search === "?result=failed") {
+        return reply(200, "Discord sign-in failed before Matrix could ask for your code. Start a new sign-in in Matrix.");
       }
       if (request.headers.has("origin") || url.search) {
         return reply(400, "Invalid Matrix API request.");
