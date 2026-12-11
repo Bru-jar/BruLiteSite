@@ -56,10 +56,11 @@ export async function GET(req: Request) {
 
   const discordUser = await fetchDiscordUser(accessToken);
 
-  // Require guild membership — auto-join via guilds.join scope first.
-  const joined = await joinGuild(discordUser.id, accessToken);
+  const readOnlyGuild = Boolean(env.DISCORD_READ_ONLY_AUTH_GUILD_ID);
+  const joined = !readOnlyGuild && await joinGuild(discordUser.id, accessToken);
   const member = await getGuildMember(discordUser.id);
-  if (!joined && !(await isGuildMember(discordUser.id))) {
+  const eligible = readOnlyGuild ? member !== null : joined || await isGuildMember(discordUser.id);
+  if (!eligible) {
     return redirect("/auth/signin?error=guild_required");
   }
 
