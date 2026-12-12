@@ -6,6 +6,7 @@ import {
 import { discord, discordRequest, guildMembership, isDiscordId } from "./discord";
 
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+const identityScope = "identify";
 
 function redirect(location: string | URL) {
   return new NextResponse(null, { status: 303, headers: { ...headers, Location: String(location) } });
@@ -29,7 +30,7 @@ export function startOAuth(request: NextRequest, config: WebConfig | null) {
     client_id: config.clientId,
     redirect_uri: config.callbackOrigin + callbackPath,
     response_type: "code",
-    scope: "identify",
+    scope: identityScope,
     state: stateFor(config, attempt),
     code_challenge: hash(verifier),
     code_challenge_method: "S256",
@@ -92,9 +93,16 @@ export async function finishOAuth(
       return fail(stage, tokenResponse.status, reason);
     }
     const token = await tokenResponse.json();
-    if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token) ||
-        String(token.token_type).toLowerCase() !== "bearer" || token.scope !== "identify") {
-      return fail("invalid-token-response");
+    if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token)) {
+      return fail("invalid-token-response", undefined, "access-token");
+    }
+    if (typeof token.token_type !== "string" || token.token_type.toLowerCase() !== "bearer") {
+      return fail("invalid-token-response", undefined, "token-type");
+    }
+    // OAuth permits omitting scope when it matches the request. This token is used only for /users/@me.
+    if (token.scope !== undefined &&
+        (typeof token.scope !== "string" || !token.scope.split(" ").includes(identityScope))) {
+      return fail("invalid-token-response", undefined, "identity-scope");
     }
     stage = "identity-lookup";
     const identityResponse = await requestDiscord("/users/@me", {
@@ -108,7 +116,11 @@ export async function finishOAuth(
     const name = [identity.global_name, identity.username]
       .find((value): value is string => typeof value === "string" && value.trim().length > 0);
     stage = "session-create";
-    return complete(verified.destination, await sessions.create(identity.id, name?.trim().slice(0, 100) ?? "Discord user"));
+    const session = await sessions.create(identity.id, name?.trim().slice(0, 100) ?? "Discord user");
+    if (token.scope !== identityScope) {
+      console.info("Matrix web Discord sign-in succeeded", token.scope === undefined ? "implicit-scope" : "scope-list");
+    }
+    return complete(verified.destination, session);
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     const reason = stage === "session-create" &&

@@ -195,6 +195,27 @@ test("reports an OAuth rejection without logging provider text or credentials", 
   }
 });
 
+test.each([
+  [undefined, true],
+  ["applications.commands identify", true],
+  ["applications.commands", false],
+  ["identify.extra", false],
+  [null, false],
+])("validates the Discord identity scope in a token response (%s)", async (scope, expectedSignIn) => {
+  const { state, cookie, challenge } = start();
+  const getDiscord = provider(member, challenge);
+  const request = async (path: string, options: RequestInit) => {
+    if (path === "/oauth2/token") {
+      return Response.json({ access_token: "synthetic-token", token_type: "bearer", scope });
+    }
+    return getDiscord(path, options);
+  };
+  const response = await finishOAuth(callback(state, cookie), config, sessions(), request);
+  expect(response.headers.get("location")).toBe(expectedSignIn ? betaPath : "/?status=failed");
+  expect(response.cookies.has(sessionCookie)).toBe(expectedSignIn);
+  expect(getDiscord).toHaveBeenCalledTimes(expectedSignIn ? 2 : 0);
+});
+
 test.each([[404, 10004], [403, 50001], [429, 0], [503, 0]])(
   "Discord lookup failure (%s, %s) denies access with an unavailable status",
   async (status, code) => {
