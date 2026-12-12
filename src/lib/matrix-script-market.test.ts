@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const fixtures = process.env.MATRIX_SCRIPT_TEST_PACKAGES;
+const motherlodeJar = process.env.MATRIX_MOTHERLODE_TEST_JAR;
 const account = "123456789012345678";
 const staff = "123456789012345679";
 const credential = "A".repeat(43);
@@ -55,7 +56,61 @@ function request(operation: string[], nonce?: string) {
   }), operation);
 }
 
-describe.skipIf(!fixtures)("matrix script releases with the built Mining and Woodcutting JARs", () => {
+it("adds Motherlode to an existing catalogue and preserves the existing release and grant", async () => {
+  const registry = new PGlite();
+  try {
+    await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
+    await registry.exec(`
+      DELETE FROM matrix_scripts.listings WHERE id = 'motherlode-mine';
+      ALTER TABLE matrix_scripts.listings
+        DROP CONSTRAINT listings_id_check,
+        ADD CONSTRAINT listings_id_check CHECK (id IN ('mining', 'woodcutting'));
+      INSERT INTO matrix_scripts.releases (script_id, version, digest, manifest_digest, manifest, signature)
+        VALUES ('mining', '0.0.3', 'fixture', 'fixture', 'fixture', 'fixture');
+      UPDATE matrix_scripts.listings SET published_version = '0.0.3' WHERE id = 'mining';
+      INSERT INTO matrix_scripts.grants (account_id, script_id) VALUES ('123456789012345678', 'mining');
+    `);
+    const upgrade = await readFile("scripts/matrix-scripts-motherlode.sql", "utf8");
+    await registry.exec(upgrade);
+    await registry.exec(upgrade);
+    const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
+    expect(listings.rows).toEqual([
+      { id: "mining", published_version: "0.0.3" },
+      { id: "motherlode-mine", published_version: null },
+      { id: "woodcutting", published_version: null },
+    ]);
+    const releases = await registry.query("SELECT script_id, version FROM matrix_scripts.releases");
+    expect(releases.rows).toEqual([{ script_id: "mining", version: "0.0.3" }]);
+    const grants = await registry.query("SELECT account_id, script_id FROM matrix_scripts.grants");
+    expect(grants.rows).toEqual([{ account_id: account, script_id: "mining" }]);
+    await expect(registry.query("INSERT INTO matrix_scripts.listings (id) VALUES ('unknown-script')"))
+      .rejects.toMatchObject({ code: "23514" });
+  } finally {
+    await registry.close();
+  }
+}, 15_000);
+
+async function releaseFixture(script: string) {
+  if (script === "motherlode-mine") {
+    const jar = await readFile(motherlodeJar!);
+    const digest = createHash("sha256").update(jar).digest("hex");
+    const manifest = Buffer.from([
+      "MATRIX-SCRIPT-PACKAGE-1", "keyId=matrix-script-1", "script=motherlode-mine", "version=0.0.1",
+      "size=" + jar.length, "sha256=" + digest, "entry=example.matrix.MotherlodeMineScript",
+      "java=24", "launcher=0.0.1", "sdk=matrix-script-sdk-1", "",
+    ].join("\n"), "utf8");
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    vi.stubEnv("MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY", publicKey.export({ type: "spki", format: "der" }).toString("base64"));
+    return { jar, manifest, signature: Buffer.from(sign(null, manifest, privateKey).toString("base64")) };
+  }
+  const path = resolve(fixtures!, "upload-" + script);
+  const manifest = await readFile(resolve(path, "manifest.txt"));
+  const jar = await readFile(resolve(path, `matrix-${script}-script.jar`));
+  const signature = await readFile(resolve(path, "signature.txt"));
+  return { jar, manifest, signature };
+}
+
+describe.skipIf(!fixtures)("matrix script releases with built script JARs", () => {
   beforeAll(async () => {
     const path = fixtures!;
     vi.stubEnv("DATABASE_URL", "postgresql://preview.invalid/db");
@@ -80,13 +135,10 @@ describe.skipIf(!fixtures)("matrix script releases with the built Mining and Woo
     vi.unstubAllEnvs();
   });
 
-  for (const script of ["mining", "woodcutting"]) {
-    it(`uploads, publishes and independently authorizes ${script}`, async () => {
-      const path = resolve(fixtures!, "upload-" + script);
-      const manifest = await readFile(resolve(path, "manifest.txt"));
+  for (const script of ["mining", "woodcutting", "motherlode-mine"]) {
+    it.skipIf(script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
+      const { manifest, jar, signature } = await releaseFixture(script);
       const digest = createHash("sha256").update(manifest).digest("hex");
-      const jar = await readFile(resolve(path, `matrix-${script}-script.jar`));
-      const signature = await readFile(resolve(path, "signature.txt"));
       const upload = (bytes: Buffer) => {
         const form = new FormData();
         form.set("action", "upload");
@@ -111,6 +163,7 @@ describe.skipIf(!fixtures)("matrix script releases with the built Mining and Woo
       expect((await change("grant", script, {account, expires: "2001-01-01"})).status).toBe(400);
       expect((await change("grant", script, {account, expires: ""})).status).toBe(303);
       expect((await request(["offer", script])).status).toBe(200);
+      expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "0.0.1", available: true });
       const packageResponse = await request(["download", script, "0.0.1", digest]);
       expect(Buffer.from(await packageResponse.arrayBuffer())).toEqual(jar);
       const nonce = "b".repeat(64);
@@ -119,6 +172,7 @@ describe.skipIf(!fixtures)("matrix script releases with the built Mining and Woo
       expect((await start.text()).split("\n").slice(1, 6)).toEqual([nonce, account, script, "0.0.1", digest]);
       expect((await request(["start", script, "0.0.1", "b".repeat(64)], nonce)).status).toBe(409);
       expect((await change("revoke", script, {account})).status).toBe(303);
+      expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "0.0.1", available: false });
       expect((await request(["start", script, "0.0.1", digest], nonce)).status).toBe(403);
       expect((await request(["download", script, "0.0.1", digest])).status).toBe(403);
       expect((await change("withdraw", script, {version: "0.0.1"})).status).toBe(303);

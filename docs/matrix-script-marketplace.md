@@ -1,6 +1,8 @@
 # Matrix script publishing
 
-The staff page at `/admin/matrix-scripts` accepts the signed Mining and Woodcutting packages. Uploading creates a draft. Publish selects the release for new starts. Withdraw stops new starts for that version. The Account access form grants or revokes a script for a Matrix account's Discord ID.
+Open **Beta → Manage Matrix scripts** at `/matrix/scripts` to upload signed Mining, Motherlode Mine and Woodcutting packages. Uploading creates a draft. Publish selects the release for new starts. Withdraw stops new starts for that version. The Account access form grants or revokes a script for a Matrix account's Discord ID.
+
+On an existing marketplace database, apply `scripts/matrix-scripts-motherlode.sql` before enabling the new catalogue entry in the site. The migration adds an unpublished Motherlode Mine listing and preserves existing releases and grants. For a fresh database, `scripts/matrix-scripts.sql` creates all three listings.
 
 ## Isolated preview
 
@@ -14,4 +16,4 @@ The desktop uses the Matrix bearer session. Catalogue information is advisory. A
 
 ## Offline integration test
 
-Set `MATRIX_SCRIPT_TEST_PACKAGES` to a test-package directory containing `test-publisher/script-publisher-public.txt`, `upload-mining` and `upload-woodcutting`, as produced by the Matrix script signing tool. Run `npm test -- src/lib/matrix-script-market.test.ts`. The test uses an in-memory Postgres database and a private storage fixture.
+Set `MATRIX_SCRIPT_TEST_PACKAGES` to a test-package directory containing `test-publisher/script-publisher-public.txt`, `upload-mining` and `upload-woodcutting`, as produced by the Matrix script signing tool. Also set `MATRIX_MOTHERLODE_TEST_JAR` to the standalone Motherlode Mine JAR to test that package with an ephemeral fixture key. Run `npm test -- src/lib/matrix-script-market.test.ts`. The tests use an in-memory Postgres database and a private storage fixture.

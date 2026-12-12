@@ -58,6 +58,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
       <form action={endpoint} method="post" className={form}>
         <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
         <label className="grid gap-1">Script <select className={input} name="script"><option value="mining">Mining</option>
+          <option value="motherlode-mine">Motherlode Mine</option>
           <option value="woodcutting">Woodcutting</option></select></label>
         <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
         <button className={input} name="action" value="grant">Grant access</button>

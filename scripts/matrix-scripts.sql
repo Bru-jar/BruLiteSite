@@ -1,10 +1,10 @@
 CREATE SCHEMA IF NOT EXISTS matrix_scripts;
 
 CREATE TABLE IF NOT EXISTS matrix_scripts.listings (
-    id text PRIMARY KEY CHECK (id IN ('mining', 'woodcutting')),
+    id text PRIMARY KEY CONSTRAINT listings_id_check CHECK (id IN ('mining', 'motherlode-mine', 'woodcutting')),
     published_version text
 );
-INSERT INTO matrix_scripts.listings (id) VALUES ('mining'), ('woodcutting') ON CONFLICT DO NOTHING;
+INSERT INTO matrix_scripts.listings (id) VALUES ('mining'), ('motherlode-mine'), ('woodcutting') ON CONFLICT DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS matrix_scripts.releases (
     script_id text NOT NULL REFERENCES matrix_scripts.listings (id),

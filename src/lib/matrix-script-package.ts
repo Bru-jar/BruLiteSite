@@ -6,6 +6,7 @@ export const manifestLimit = 16_384;
 export const uploadLimit = 3_000_000;
 export const scriptEntries = {
   mining: "example.matrix.MiningScript",
+  "motherlode-mine": "example.matrix.MotherlodeMineScript",
   woodcutting: "example.matrix.WoodcuttingScript",
 } as const;
 export type ScriptId = keyof typeof scriptEntries;
@@ -34,7 +35,7 @@ export function readScriptManifest(bytes: Buffer, signature: string, publicKey: 
     throw new Error("Script publisher signature did not verify.");
   }
   const raw = bytes.toString("utf8");
-  const match = /^MATRIX-SCRIPT-PACKAGE-1\nkeyId=matrix-script-1\nscript=(mining|woodcutting)\nversion=([0-9.]+)\nsize=([1-9][0-9]{0,6})\nsha256=([0-9a-f]{64})\nentry=([A-Za-z.]+)\njava=24\nlauncher=([0-9.]+)\nsdk=matrix-script-sdk-1\n$/.exec(raw);
+  const match = /^MATRIX-SCRIPT-PACKAGE-1\nkeyId=matrix-script-1\nscript=([a-z]+(?:-[a-z]+)*)\nversion=([0-9.]+)\nsize=([1-9][0-9]{0,6})\nsha256=([0-9a-f]{64})\nentry=([A-Za-z.]+)\njava=24\nlauncher=([0-9.]+)\nsdk=matrix-script-sdk-1\n$/.exec(raw);
   if (!match || match[0] !== raw) throw new Error("Invalid script manifest.");
   const [, script, version, sizeText, digest, entry, launcher] = match;
   const size = Number(sizeText);
