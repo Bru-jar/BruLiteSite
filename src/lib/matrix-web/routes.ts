@@ -52,6 +52,11 @@ export async function finishOAuth(
     return response;
   }
 
+  function fail(stage: string, status?: number, reason?: string) {
+    console.warn("Matrix web Discord sign-in failed", stage, status ?? "", reason ?? "");
+    return complete(landingPath + "?status=failed");
+  }
+
   if (!sameHost(request, config) || !sessions) return complete(landingPath + "?status=unavailable");
   const params = request.nextUrl.searchParams;
   const [state, ...extraStates] = params.getAll("state");
@@ -64,8 +69,9 @@ export async function finishOAuth(
     return complete(landingPath + "?status=cancelled");
   }
   if (!code || !/^[A-Za-z0-9._~-]{1,512}$/.test(code) || extraCodes.length || params.has("error")) {
-    return complete(landingPath + "?status=failed");
+    return fail("invalid-callback");
   }
+  let stage = "token-exchange";
   try {
     const tokenResponse = await requestDiscord("/oauth2/token", {
       method: "POST",
@@ -78,25 +84,36 @@ export async function finishOAuth(
         code_verifier: verified.verifier,
       }),
     });
-    if (!tokenResponse.ok) return complete(landingPath + "?status=failed");
+    if (!tokenResponse.ok) {
+      const error = (await tokenResponse.json().catch(() => null))?.error;
+      const reason = error === "invalid_client" || error === "invalid_grant" || error === "invalid_request"
+        ? error
+        : undefined;
+      return fail(stage, tokenResponse.status, reason);
+    }
     const token = await tokenResponse.json();
     if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token) ||
         String(token.token_type).toLowerCase() !== "bearer" || token.scope !== "identify") {
-      return complete(landingPath + "?status=failed");
+      return fail("invalid-token-response");
     }
+    stage = "identity-lookup";
     const identityResponse = await requestDiscord("/users/@me", {
       headers: { Authorization: "Bearer " + token.access_token },
     });
-    if (!identityResponse.ok) return complete(landingPath + "?status=failed");
+    if (!identityResponse.ok) return fail(stage, identityResponse.status);
     const identity = await identityResponse.json();
-    if (!isDiscordId(identity?.id)) return complete(landingPath + "?status=failed");
+    if (!isDiscordId(identity?.id)) return fail("invalid-identity-response");
     const membership = await guildMembership(config, identity.id, requestDiscord);
     if (membership !== "member") return complete(landingPath + "?status=" + membership);
     const name = [identity.global_name, identity.username]
       .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+    stage = "session-create";
     return complete(verified.destination, await sessions.create(identity.id, name?.trim().slice(0, 100) ?? "Discord user"));
-  } catch {
-    return complete(landingPath + "?status=failed");
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    const reason = stage === "session-create" &&
+      (code === "42501" || code === "42P01" || code === "3F000" || code === "28P01") ? code : undefined;
+    return fail(stage, undefined, reason);
   }
 }
 

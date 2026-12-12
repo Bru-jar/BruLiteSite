@@ -177,6 +177,24 @@ test("a non-member is prompted to join and can sign in once they join", async ()
   expect(joined.headers.get("location")).toBe(betaPath);
 });
 
+test("reports an OAuth rejection without logging provider text or credentials", async () => {
+  const { state, cookie } = start();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const reject = async () => Response.json(
+    { error: "invalid_client", error_description: "provider diagnostic text" }, { status: 401 },
+  );
+  try {
+    const response = await finishOAuth(callback(state, cookie), config, sessions(), reject);
+    expect(response.headers.get("location")).toBe("/?status=failed");
+    expect(response.cookies.has(sessionCookie)).toBe(false);
+    expect(warn.mock.calls).toEqual([
+      ["Matrix web Discord sign-in failed", "token-exchange", 401, "invalid_client"],
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test.each([[404, 10004], [403, 50001], [429, 0], [503, 0]])(
   "Discord lookup failure (%s, %s) denies access with an unavailable status",
   async (status, code) => {
