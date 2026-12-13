@@ -25,6 +25,7 @@ export function scriptMarket() {
   return { sql: neon(database), token, key, namespace };
 }
 type Market = ReturnType<typeof scriptMarket>;
+const catalogueArtwork = new Set(["mining", "woodcutting", "motherlode-mine"]);
 
 export async function boundedBody(request: Request, limit: number) {
   const length = request.headers.get("content-length");
@@ -83,12 +84,19 @@ export async function serveMarket(request: Request, operation: string[]) {
   const account = await marketAccount(request, market);
   if (!account) return reply("Sign in to Matrix before starting scripts.", 401);
   const [action, script, version, digest] = operation;
+  if (action === "statistics" && operation.length === 1) return serveStatistics(request, market, account);
   const nonce = request.method === "POST" && action === "start"
     ? (await boundedBody(request, 64)).toString("ascii") : "";
   if (request.method === "POST" && !/^[0-9a-f]{64}$/.test(nonce)) return reply("Invalid start request.", 400);
   const rows = await getPublished(market, account, isScript(script) ? script : undefined);
   if (request.method === "GET" && action === "catalog" && operation.length === 1) {
-    return Response.json(rows.map(row => ({ script: row.script_id, version: row.version, available: row.entitled })),
+    if (request.headers.get("accept") === "text/plain") {
+      return new Response(["MATRIX-SCRIPT-CATALOG-1", ...rows.map(row =>
+        [row.script_id, row.version, row.entitled, catalogueArtwork.has(row.script_id)].join("\t")), ""].join("\n"),
+      { headers: { ...privateHeaders, "Content-Type": "text/plain; charset=utf-8", Vary: "Accept" } });
+    }
+    return Response.json(rows.map(row => ({ script: row.script_id, version: row.version, available: row.entitled,
+      ...(catalogueArtwork.has(row.script_id) ? { image: `/matrix-script-art/${row.script_id}.png` } : {}) })),
       { headers: privateHeaders });
   }
   if (!isScript(script)) return reply("Unknown script.", 404);
@@ -119,6 +127,42 @@ export async function serveMarket(request: Request, operation: string[]) {
       randomUUID(), Math.floor(Date.now() / 1000) + 20, ""].join("\n"));
   }
   return reply("Unknown script operation.", 404);
+}
+
+export function readRunEvent(body: string) {
+  const match = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\n([0-9]{1,10})\n([0-9]{1,10})\n$/.exec(body);
+  if (!match || match[0] !== body) return null;
+  const seconds = Number(match[2]);
+  const xp = Number(match[3]);
+  if (seconds > 31_536_000 || xp > 5_000_000_000 || (seconds === 0 && xp === 0)) return null;
+  return { id: match[1], seconds, xp };
+}
+
+async function serveStatistics(request: Request, market: Market, account: string) {
+  if (request.method === "POST") {
+    let event;
+    try {
+      event = readRunEvent(new TextDecoder("utf-8", { fatal: true }).decode(await boundedBody(request, 128)));
+    } catch {
+      return reply("Invalid script statistics event.", 400);
+    }
+    if (!event) return reply("Invalid script statistics event.", 400);
+    await market.sql`
+      INSERT INTO matrix_scripts.run_statistics (account_id, run_id, active_seconds, xp)
+      VALUES (${account}, ${event.id}, ${event.seconds}, ${event.xp})
+      ON CONFLICT (account_id, run_id) DO NOTHING`;
+    return reply("MATRIX-RUN-SAVED-1\n");
+  }
+  if (request.method !== "GET") return reply("Unknown script statistics operation.", 405);
+  const [totals] = await market.sql`
+    SELECT
+      COALESCE(SUM(active_seconds) FILTER (WHERE account_id = ${account}), 0)::text AS personal_seconds,
+      COALESCE(SUM(xp) FILTER (WHERE account_id = ${account}), 0)::text AS personal_xp,
+      COALESCE(SUM(active_seconds), 0)::text AS global_seconds,
+      COALESCE(SUM(xp), 0)::text AS global_xp
+    FROM matrix_scripts.run_statistics`;
+  return reply(["MATRIX-RUN-TOTALS-1", totals.personal_seconds, totals.personal_xp,
+    totals.global_seconds, totals.global_xp, ""].join("\n"));
 }
 
 export async function storeRelease(market: Market, actor: string, form: FormData) {

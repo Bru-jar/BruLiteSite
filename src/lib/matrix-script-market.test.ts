@@ -56,6 +56,12 @@ function request(operation: string[], nonce?: string) {
   }), operation);
 }
 
+function catalogueRequest(accept: string) {
+  return serveMarket(new Request(origin + "/api/matrix/scripts/catalog", {
+    headers: { ...header, Accept: accept },
+  }), ["catalog"]);
+}
+
 it("adds Motherlode to an existing catalogue and preserves the existing release and grant", async () => {
   const registry = new PGlite();
   try {
@@ -110,14 +116,14 @@ async function releaseFixture(script: string) {
   return { jar, manifest, signature };
 }
 
-describe.skipIf(!fixtures)("matrix script releases with built script JARs", () => {
+describe("Matrix desktop script service", () => {
   beforeAll(async () => {
-    const path = fixtures!;
     vi.stubEnv("DATABASE_URL", "postgresql://preview.invalid/db");
     vi.stubEnv("MATRIX_PACKAGE_READ_WRITE_TOKEN", "vercel_blob_rw_storage_test");
     vi.stubEnv("MATRIX_SCRIPT_PACKAGE_NAMESPACE", "preview-fixture");
-    vi.stubEnv("MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY",
-      (await readFile(resolve(path, "test-publisher/script-publisher-public.txt"), "utf8")).trim());
+    vi.stubEnv("MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY", fixtures
+      ? (await readFile(resolve(fixtures, "test-publisher/script-publisher-public.txt"), "utf8")).trim()
+      : "unused-catalogue-fixture-key");
     vi.stubEnv("MATRIX_AUTH_ORIGIN", origin);
     vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
     vi.stubEnv("MATRIX_DISCORD_CLIENT_ID", staff);
@@ -126,6 +132,9 @@ describe.skipIf(!fixtures)("matrix script releases with built script JARs", () =
     db = new PGlite();
     await db.exec(await readFile("scripts/matrix-auth.sql", "utf8"));
     await db.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
+    const statisticsMigration = await readFile("scripts/matrix-script-statistics.sql", "utf8");
+    await db.exec(statisticsMigration);
+    await db.exec(statisticsMigration);
     await db.query("INSERT INTO matrix_auth.sessions (token_hash, discord_id) VALUES ($1, $2)",
       [createHash("sha256").update(credential).digest("base64url"), account]);
   }, 15_000);
@@ -135,8 +144,42 @@ describe.skipIf(!fixtures)("matrix script releases with built script JARs", () =
     vi.unstubAllEnvs();
   });
 
+  it("returns published scripts and optional artwork even without an account grant", async () => {
+    await db.exec(`
+      INSERT INTO matrix_scripts.releases (script_id, version, digest, manifest_digest, manifest, signature)
+      VALUES ('mining', '0.0.1', 'fixture', 'fixture', 'fixture', 'fixture');
+      UPDATE matrix_scripts.listings SET published_version = '0.0.1' WHERE id = 'mining';
+    `);
+    try {
+      expect(await (await catalogueRequest("application/json")).json()).toEqual([
+        { script: "mining", version: "0.0.1", available: false, image: "/matrix-script-art/mining.png" },
+      ]);
+      expect(await (await catalogueRequest("text/plain")).text())
+        .toBe("MATRIX-SCRIPT-CATALOG-1\nmining\t0.0.1\tfalse\ttrue\n");
+    } finally {
+      await db.exec(`
+        UPDATE matrix_scripts.listings SET published_version = NULL WHERE id = 'mining';
+        DELETE FROM matrix_scripts.releases WHERE script_id = 'mining' AND version = '0.0.1';
+      `);
+    }
+  });
+
+  it("authenticates statistics, deduplicates retries and separates account totals", async () => {
+    expect((await serveMarket(new Request(origin + "/api/matrix/scripts/statistics"), ["statistics"])).status).toBe(401);
+    expect((await request(["statistics"], "bogus")).status).toBe(400);
+    expect((await request(["statistics"], "a".repeat(129))).status).toBe(400);
+    expect(await (await request(["statistics"])).text()).toBe("MATRIX-RUN-TOTALS-1\n0\n0\n0\n0\n");
+    const event = "01ac0ad9-4370-49fa-8f68-1fe20ada02f6\n63\n150\n";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await (await request(["statistics"], event)).text()).toBe("MATRIX-RUN-SAVED-1\n");
+    }
+    await db.query(`INSERT INTO matrix_scripts.run_statistics (account_id, run_id, active_seconds, xp)
+      VALUES ($1, $2, 36, 40)`, [staff, "01ac0ad9-4370-49fa-8f68-1fe20ada02f6"]);
+    expect(await (await request(["statistics"])).text()).toBe("MATRIX-RUN-TOTALS-1\n63\n150\n99\n190\n");
+  });
+
   for (const script of ["mining", "woodcutting", "motherlode-mine"]) {
-    it.skipIf(script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
+    it.skipIf(!fixtures || script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
       const { manifest, jar, signature } = await releaseFixture(script);
       const digest = createHash("sha256").update(manifest).digest("hex");
       const upload = (bytes: Buffer) => {
@@ -163,7 +206,7 @@ describe.skipIf(!fixtures)("matrix script releases with built script JARs", () =
       expect((await change("grant", script, {account, expires: "2001-01-01"})).status).toBe(400);
       expect((await change("grant", script, {account, expires: ""})).status).toBe(303);
       expect((await request(["offer", script])).status).toBe(200);
-      expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "0.0.1", available: true });
+      expect(await (await request(["catalog"])).json()).toContainEqual(expect.objectContaining({ script, version: "0.0.1", available: true }));
       const packageResponse = await request(["download", script, "0.0.1", digest]);
       expect(Buffer.from(await packageResponse.arrayBuffer())).toEqual(jar);
       const nonce = "b".repeat(64);
@@ -172,7 +215,7 @@ describe.skipIf(!fixtures)("matrix script releases with built script JARs", () =
       expect((await start.text()).split("\n").slice(1, 6)).toEqual([nonce, account, script, "0.0.1", digest]);
       expect((await request(["start", script, "0.0.1", "b".repeat(64)], nonce)).status).toBe(409);
       expect((await change("revoke", script, {account})).status).toBe(303);
-      expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "0.0.1", available: false });
+      expect(await (await request(["catalog"])).json()).toContainEqual(expect.objectContaining({ script, version: "0.0.1", available: false }));
       expect((await request(["start", script, "0.0.1", digest], nonce)).status).toBe(403);
       expect((await request(["download", script, "0.0.1", digest])).status).toBe(403);
       expect((await change("withdraw", script, {version: "0.0.1"})).status).toBe(303);
