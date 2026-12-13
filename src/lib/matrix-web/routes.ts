@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  callbackPath, hash, landingPath, oauthCookie, oauthSeconds, randomToken, scriptAdminPath,
-  sessionCookie, sessionSeconds, stateFor, verifyAttempt, webSessions, type WebConfig,
+  callbackPath, hash, landingPath, oauthCookie, oauthSeconds, randomToken,
+  sessionCookie, sessionSeconds, signInDestinationSuffix, stateFor, verifyAttempt, webSessions, type WebConfig,
 } from "./auth";
 import { discord, discordRequest, guildMembership, isDiscordId } from "./discord";
 
@@ -23,8 +23,8 @@ function sameHost(request: NextRequest, config: WebConfig | null): config is Web
 export function startOAuth(request: NextRequest, config: WebConfig | null) {
   if (!sameHost(request, config)) return redirect(landingPath + "?status=unavailable");
   const verifier = randomToken();
-  const staffDestination = request.nextUrl.searchParams.get("next") === scriptAdminPath;
-  const attempt = `${Math.floor(Date.now() / 1000)}.${verifier}${staffDestination ? ".scripts" : ""}`;
+  const destination = signInDestinationSuffix(request.nextUrl.searchParams.get("next"));
+  const attempt = `${Math.floor(Date.now() / 1000)}.${verifier}${destination}`;
   const authorize = new URL(discord + "/oauth2/authorize");
   authorize.search = new URLSearchParams({
     client_id: config.clientId,

@@ -3,8 +3,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
-  betaPath, callbackPath, hash, oauthCookie, readBetaAccess, readInviteUrl,
-  readWebConfig, scriptAdminPath, sessionCookie, startPath, webSessions,
+  betaPath, callbackPath, hash, libraryPath, oauthCookie, readBetaAccess, readInviteUrl,
+  readWebConfig, scriptAdminPath, sessionCookie, startPath, statisticsPath, webSessions,
 } from "./auth";
 import { discord } from "./discord";
 import { finishOAuth, signOut, startOAuth } from "./routes";
@@ -53,8 +53,11 @@ function start(next?: string) {
   };
 }
 
-test("sign-in returns only to the signed Matrix script destination or the beta workspace", async () => {
-  for (const [next, expected] of [[scriptAdminPath, scriptAdminPath], ["https://other.example", betaPath]]) {
+test("sign-in returns only to allowlisted Matrix destinations signed into the OAuth attempt", async () => {
+  for (const [next, expected] of [
+    [scriptAdminPath, scriptAdminPath], [libraryPath, libraryPath], [statisticsPath, statisticsPath],
+    [statisticsPath + "?account=other", betaPath], ["https://other.example", betaPath],
+  ]) {
     const attempt = start(next);
     const response = await finishOAuth(callback(attempt.state, attempt.cookie), config, sessions(),
       provider(member, attempt.challenge));
@@ -64,6 +67,10 @@ test("sign-in returns only to the signed Matrix script destination or the beta w
   const tampered = await finishOAuth(callback(attempt.state, attempt.cookie + ".scripts"), config, sessions(),
     provider(member, attempt.challenge));
   expect(tampered.headers.get("location")).toBe("/?status=expired");
+  const libraryAttempt = start(libraryPath);
+  const altered = await finishOAuth(callback(libraryAttempt.state, libraryAttempt.cookie.replace(".library", ".statistics")),
+    config, sessions(), provider(member, libraryAttempt.challenge));
+  expect(altered.headers.get("location")).toBe("/?status=expired");
 });
 
 test("script administration checks the current Matrix staff role and does not trust the prior session", async () => {

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ArrowUpRight, Check, LogOut } from "lucide-react";
 import { Button, Card } from "@/components/ui";
+import { MatrixMemberNav } from "@/components/matrix-member-pages";
 import { landingPath, readBetaAccess, readWebConfig, scriptAdminPath, sessionCookie, signOutPath, startPath } from "@/lib/matrix-web/auth";
 import { readScriptAdminRole, readScriptStaff } from "@/lib/matrix-web/script-admin";
 
@@ -24,6 +25,7 @@ export default async function MatrixBeta() {
     <section className="site-container py-16 sm:py-24">
       <p className="matrix-eyebrow"><span aria-hidden="true" /> Private workspace</p>
       <h1 className="mt-4 text-5xl font-semibold tracking-tighter sm:text-7xl">Matrix beta<span className="text-accent">.</span></h1>
+      <div className="mt-5"><MatrixMemberNav current="/beta" /></div>
       <p className="mt-5 max-w-xl break-words text-lg text-muted">Welcome, {access.session.displayName}.</p>
       <Card className="mt-9 flex max-w-xl items-center gap-4 border-primary/25">
         <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/15 text-accent"><Check aria-hidden="true" size={22} /></div>

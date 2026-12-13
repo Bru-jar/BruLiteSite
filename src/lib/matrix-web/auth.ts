@@ -9,6 +9,22 @@ export const startPath = "/auth/matrix/start";
 export const signOutPath = "/auth/matrix/signout";
 export const callbackPath = "/matrix/oauth/callback";
 export const scriptAdminPath = "/matrix/scripts";
+export const libraryPath = "/matrix/library";
+export const statisticsPath = "/matrix/statistics";
+const signInDestinations = {
+  scripts: scriptAdminPath,
+  library: libraryPath,
+  statistics: statisticsPath,
+} as const;
+
+export function signInFor(path: string) {
+  return startPath + "?next=" + encodeURIComponent(path);
+}
+
+export function signInDestinationSuffix(path: string | null) {
+  const entry = Object.entries(signInDestinations).find(([, destination]) => destination === path);
+  return entry ? "." + entry[0] : "";
+}
 export const sessionCookie = "__Host-matrix-web";
 export const oauthCookie = "__Host-matrix-web-oauth";
 export const sessionSeconds = 3600;
@@ -58,12 +74,12 @@ export function stateFor(config: WebConfig, attempt: string) {
 }
 
 export function verifyAttempt(config: WebConfig, attempt: string, state: string) {
-  const match = /^(\d{10})\.([A-Za-z0-9_-]{43})(\.scripts)?$/.exec(attempt);
+  const match = /^(\d{10})\.([A-Za-z0-9_-]{43})(?:\.(scripts|library|statistics))?$/.exec(attempt);
   if (!match || !tokenPattern.test(state)) return null;
   const age = Math.floor(Date.now() / 1000) - Number(match[1]);
   if (age < 0 || age >= oauthSeconds) return null;
   return timingSafeEqual(Buffer.from(state), Buffer.from(stateFor(config, attempt)))
-    ? { verifier: match[2], destination: match[3] ? scriptAdminPath : betaPath }
+    ? { verifier: match[2], destination: signInDestinations[match[3] as keyof typeof signInDestinations] ?? betaPath }
     : null;
 }
 

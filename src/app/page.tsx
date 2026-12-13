@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import { ArrowUpRight } from "lucide-react";
 import { DiscordMark, MatrixBrand } from "@/components/nav";
+import { MatrixMemberNav } from "@/components/matrix-member-pages";
 import { readInviteUrl, startPath } from "@/lib/matrix-web/auth";
 
 export const metadata: Metadata = {
@@ -53,6 +54,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
     <div className="site-container flex-1">
       <header className="matrix-launch-header">
         <MatrixBrand />
+        <MatrixMemberNav />
         <span className="matrix-launch-badge"><span aria-hidden="true" /> Coming soon</span>
       </header>
       <main className="matrix-hero" aria-labelledby="matrix-title">

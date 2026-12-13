@@ -79,6 +79,12 @@ export async function getPublished(market: Market, account: string, script?: Scr
   return rows as Release[];
 }
 
+export async function readCatalogue(market: Market, account: string) {
+  const rows = await getPublished(market, account);
+  return rows.map(row => ({ script: row.script_id, version: row.version, available: row.entitled,
+    ...(catalogueArtwork.has(row.script_id) ? { image: `/matrix-script-art/${row.script_id}.png` } : {}) }));
+}
+
 export async function serveMarket(request: Request, operation: string[]) {
   const market = scriptMarket();
   const account = await marketAccount(request, market);
@@ -88,19 +94,17 @@ export async function serveMarket(request: Request, operation: string[]) {
   const nonce = request.method === "POST" && action === "start"
     ? (await boundedBody(request, 64)).toString("ascii") : "";
   if (request.method === "POST" && !/^[0-9a-f]{64}$/.test(nonce)) return reply("Invalid start request.", 400);
-  const rows = await getPublished(market, account, isScript(script) ? script : undefined);
   if (request.method === "GET" && action === "catalog" && operation.length === 1) {
+    const catalogue = await readCatalogue(market, account);
     if (request.headers.get("accept") === "text/plain") {
-      return new Response(["MATRIX-SCRIPT-CATALOG-1", ...rows.map(row =>
-        [row.script_id, row.version, row.entitled, catalogueArtwork.has(row.script_id)].join("\t")), ""].join("\n"),
+      return new Response(["MATRIX-SCRIPT-CATALOG-1", ...catalogue.map(row =>
+        [row.script, row.version, row.available, Boolean(row.image)].join("\t")), ""].join("\n"),
       { headers: { ...privateHeaders, "Content-Type": "text/plain; charset=utf-8", Vary: "Accept" } });
     }
-    return Response.json(rows.map(row => ({ script: row.script_id, version: row.version, available: row.entitled,
-      ...(catalogueArtwork.has(row.script_id) ? { image: `/matrix-script-art/${row.script_id}.png` } : {}) })),
-      { headers: privateHeaders });
+    return Response.json(catalogue, { headers: privateHeaders });
   }
   if (!isScript(script)) return reply("Unknown script.", 404);
-  const row = rows[0];
+  const [row] = await getPublished(market, account, script);
   if (!row?.entitled) return reply("This script is unavailable for your Matrix account.", 403);
   const manifest = readScriptManifest(Buffer.from(row.manifest, "utf8"), row.signature, market.key);
   if (manifest.script !== script || manifest.version !== row.version || manifest.digest !== row.digest ||
@@ -154,6 +158,12 @@ async function serveStatistics(request: Request, market: Market, account: string
     return reply("MATRIX-RUN-SAVED-1\n");
   }
   if (request.method !== "GET") return reply("Unknown script statistics operation.", 405);
+  const totals = await readRunTotals(market, account);
+  return reply(["MATRIX-RUN-TOTALS-1", totals.personalSeconds, totals.personalXp,
+    totals.globalSeconds, totals.globalXp, ""].join("\n"));
+}
+
+export async function readRunTotals(market: Market, account: string) {
   const [totals] = await market.sql`
     SELECT
       COALESCE(SUM(active_seconds) FILTER (WHERE account_id = ${account}), 0)::text AS personal_seconds,
@@ -161,8 +171,10 @@ async function serveStatistics(request: Request, market: Market, account: string
       COALESCE(SUM(active_seconds), 0)::text AS global_seconds,
       COALESCE(SUM(xp), 0)::text AS global_xp
     FROM matrix_scripts.run_statistics`;
-  return reply(["MATRIX-RUN-TOTALS-1", totals.personal_seconds, totals.personal_xp,
-    totals.global_seconds, totals.global_xp, ""].join("\n"));
+  return {
+    personalSeconds: String(totals.personal_seconds), personalXp: String(totals.personal_xp),
+    globalSeconds: String(totals.global_seconds), globalXp: String(totals.global_xp),
+  };
 }
 
 export async function storeRelease(market: Market, actor: string, form: FormData) {
