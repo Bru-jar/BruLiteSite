@@ -16,14 +16,14 @@ const query: Query = async (text, parameters) => (await pg.query<Record<string, 
 let discordId = config.allowedUserId;
 let expectedChallenge: string | null;
 let exchangeCalls = 0;
-const getHandler = () => matrixAuthHandler(config, query, async (url, options) => {
+const getHandler = (tokenFields: Record<string, unknown> = {}) => matrixAuthHandler(config, query, async (url, options) => {
   if (url.endsWith("/oauth2/token")) {
     exchangeCalls++;
     const body = options.body as URLSearchParams;
     expect(body.get("client_secret")).toBe(config.clientSecret);
     expect(body.get("redirect_uri")).toBe(config.origin + matrixAuthPath + "/callback");
     expect(createHash("sha256").update(body.get("code_verifier")!).digest("base64url")).toBe(expectedChallenge);
-    return { access_token: "synthetic-token", scope: "identify", token_type: "Bearer" };
+    return { access_token: "synthetic-token", scope: "identify", token_type: "Bearer", ...tokenFields };
   }
   expect(url).toBe("https://discord.com/api/v10/users/@me");
   expect((options.headers as Record<string, string>).Authorization).toBe("Bearer synthetic-token");
@@ -38,8 +38,8 @@ const poll = (handle: string) => getHandler()(post("/desktop/poll", "Pair " + ha
 beforeAll(async () => { await pg.exec(readFileSync("scripts/matrix-auth.sql", "utf8")); });
 afterAll(async () => { await pg.close(); });
 
-async function start() {
-  const response = await getHandler()(post("/desktop/start"));
+async function start(ip?: string) {
+  const response = await getHandler()(request("/desktop/start", "POST", ip ? { "x-vercel-forwarded-for": ip } : undefined));
   expect(response.status).toBe(200);
   const [handle, code, rawUrl] = (await response.text()).split("\n");
   const url = new URL(rawUrl);
@@ -52,7 +52,7 @@ async function start() {
   return { handle, code, state: url.searchParams.get("state")! };
 }
 
-const callback = (state: string, issuer = "https://discord.com") => getHandler()(request(
+const callback = (state: string, issuer = "https://discord.com", tokenFields?: Record<string, unknown>) => getHandler(tokenFields)(request(
   "/callback?" + new URLSearchParams({ state, code: "synthetic-code", iss: issuer }),
 ));
 const approve = (cookie: string, code: string, origin = config.origin) => getHandler()(request("/approve", "POST", {
@@ -133,6 +133,28 @@ test("callback, browser confirmation and token claim are separate and single use
   expect(await (await getHandler()(request("/session", "GET", bearer))).text()).toBe("VERIFIED\n" + config.allowedUserId);
   expect(await (await getHandler()(request("/session/revoke", "POST", bearer))).text()).toBe("REVOKED");
   expect((await getHandler()(request("/session", "GET", bearer))).status).toBe(401);
+});
+
+test.each(["email identify", undefined])("identity scope %s reaches the desktop code form", async (scope) => {
+  const pending = await start("192.0.2.34");
+  const result = await callback(pending.state, "https://discord.com", { scope });
+  expect(result.headers.get("location")).toBe(matrixAuthPath + "/approve");
+  expect(await (await poll(pending.handle)).text()).toBe("APPROVAL");
+  const cookie = result.headers.get("set-cookie")!.split(";")[0];
+  expect((await approve(cookie, pending.code)).status).toBe(303);
+  expect(await (await poll(pending.handle)).text()).toMatch(/^VERIFIED\n/);
+});
+
+test.each([
+  { scope: "email" },
+  { scope: ["identify"] },
+  { access_token: "" },
+  { token_type: "Basic" },
+])("invalid token response %j cannot reach the desktop code form", async (tokenFields) => {
+  const pending = await start("192.0.2.34");
+  const result = await callback(pending.state, "https://discord.com", tokenFields);
+  expect(result.headers.get("location")).toBe(matrixAuthPath + "/complete?result=failed");
+  expect(await (await poll(pending.handle)).text()).toBe("FAILED");
 });
 
 test("wrong account, unexpected issuer, cancelled and expired attempts stay closed", async () => {

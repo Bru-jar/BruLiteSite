@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { matrixAuthStore, type Query } from "./store";
 
 const discord = "https://discord.com";
+const identityScope = "identify";
 export const matrixAuthPath = "/api/matrix/auth";
 const cookieName = "__Secure-matrix-approval";
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -130,8 +131,8 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
   const blind = (purpose: string, value: string) => createHmac("sha256", config.clientSecret)
     .update(purpose + "\n" + value).digest("base64url");
 
-  async function failCallback(attemptId: string, check: string, status?: number) {
-    console.warn("Matrix Discord callback failed", check, status ?? "");
+  async function failCallback(attemptId: string, check: string, status?: number, reason?: string) {
+    console.warn("Matrix Discord callback failed", check, status ?? "", reason ?? "");
     await store.finishCallback(attemptId, "FAILED");
     return redirect("/complete?result=failed", "");
   }
@@ -166,9 +167,16 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
           grant_type: "authorization_code", code: code[0], code_verifier: attempt.verifier,
         }),
       });
-      if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token) ||
-          String(token.token_type).toLowerCase() !== "bearer" || token.scope !== "identify") {
-        return failCallback(attempt.id, "invalid-token-response");
+      if (typeof token?.access_token !== "string" || !/^[!-~]{1,2048}$/.test(token.access_token)) {
+        return failCallback(attempt.id, "invalid-token-response", undefined, "access-token");
+      }
+      if (typeof token.token_type !== "string" || token.token_type.toLowerCase() !== "bearer") {
+        return failCallback(attempt.id, "invalid-token-response", undefined, "token-type");
+      }
+      // As in web sign-in, OAuth can leave the requested scope implicit. This token only fetches /users/@me.
+      if (token.scope !== undefined &&
+          (typeof token.scope !== "string" || !token.scope.split(" ").includes(identityScope))) {
+        return failCallback(attempt.id, "invalid-token-response", undefined, "identity-scope");
       }
       check = "identity-lookup";
       const user = await discordJson(discord + "/api/v10/users/@me", {
@@ -260,7 +268,7 @@ export function matrixAuthHandler(config: Config, query: Query, discordJson: Dis
         await store.start(hash(handle), hash(state), verifier, blind("approval", code));
         const authorize = new URL(discord + "/oauth2/authorize");
         authorize.search = new URLSearchParams({
-          client_id: config.clientId, response_type: "code", scope: "identify", redirect_uri: redirectUri, state,
+          client_id: config.clientId, response_type: "code", scope: identityScope, redirect_uri: redirectUri, state,
           code_challenge: hash(verifier), code_challenge_method: "S256",
         }).toString();
         return reply(200, handle + "\n" + code + "\n" + authorize.href);
