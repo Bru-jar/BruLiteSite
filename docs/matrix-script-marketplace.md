@@ -17,3 +17,16 @@ The desktop uses the Matrix bearer session. Catalogue information is advisory. A
 ## Offline integration test
 
 Set `MATRIX_SCRIPT_TEST_PACKAGES` to a test-package directory containing `test-publisher/script-publisher-public.txt`, `upload-mining` and `upload-woodcutting`, as produced by the Matrix script signing tool. Also set `MATRIX_MOTHERLODE_TEST_JAR` to the standalone Motherlode Mine JAR to test that package with an ephemeral fixture key. Run `npm test -- src/lib/matrix-script-market.test.ts`. The tests use an in-memory Postgres database and a private storage fixture.
+
+## Quester
+
+Apply `scripts/matrix-scripts-quests.sql` once after the Motherlode migration and before deploying this server revision. New databases use the updated `matrix-scripts.sql` directly. The migration preserves existing listings, releases and grants. Do not reapply the older Motherlode constraint after adding quests.
+
+A signed `quest-<SDK quest ID>` package with entry `example.matrix.QuestScript` creates its listing on verified upload. Versions, private Blob paths, grants and audit records are per quest. Use the same three files as other scripts. No staff input selects an arbitrary class or download URL.
+
+- **Release to testers** selects the development version. **Grant quest tester access** permits that account to see it. Testers fall back to the published version when testing ends.
+- **Publish** selects the version for normal grants. Publishing the development version also ends its test. Publishing a different version leaves the test in place.
+- **Withdraw** removes the published version. **Stop testing** separately removes the development version. Revoke access to deny both on the next start.
+- `GET /api/matrix/scripts/catalog/quests` returns only effective, granted releases. The normal catalogue excludes quests for older launchers. Offer, download and start use the same effective release selection. No access is conferred by a cached catalogue.
+
+To include signed quest delivery in the offline marketplace suite, also set `MATRIX_QUEST_TEST_PACKAGES=1` and include test-signed `upload-quest-17` and `upload-quest-17229` at version 0.0.1, minimum launcher 0.0.1, under `MATRIX_SCRIPT_TEST_PACKAGES`. Use the same fixture key as Mining and Woodcutting.

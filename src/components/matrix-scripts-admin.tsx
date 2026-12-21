@@ -8,7 +8,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
   const list = async () => {
     const market = scriptMarket();
     return market.sql`
-      SELECT l.id, l.published_version, r.version
+      SELECT l.id, l.published_version, l.development_version, r.version
       FROM matrix_scripts.listings l
       LEFT JOIN matrix_scripts.releases r ON r.script_id = l.id
       ORDER BY l.id, r.created_at DESC`;
@@ -39,12 +39,17 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
         {rows.map(row => {
           const script = String(row.id);
           const version = row.version ? String(row.version) : null;
+          const testing = version !== null && row.development_version === version;
           const published = version !== null && row.published_version === version;
           return <li key={script + ":" + (version ?? "")} className="flex flex-wrap items-center gap-3">
-            <span>{script} {version ?? "has no releases"} {published && "· Published"}</span>
+            <span>{script} {version ?? "has no releases"} {testing && "Development "} {published && "· Published"}</span>
             {version && <form action={endpoint} method="post">
               <input type="hidden" name="script" value={script} />
               <input type="hidden" name="version" value={version} />
+              {script.startsWith("quest-") && !published &&
+                <button className={input} name="action" value={testing ? "end-development" : "develop"}>
+                  {testing ? "Stop testing" : "Release to testers"}
+                </button>}
               <button className={input} name="action" value={published ? "withdraw" : "publish"}>
                 {published ? "Withdraw" : "Publish"}
               </button>
@@ -55,13 +60,16 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
     </section>
     <section className="space-y-3" aria-labelledby="access-heading">
       <h2 id="access-heading" className="text-lg font-semibold">Account access</h2>
+      <p>Quest testers receive the development version when available. Grant access returns them to published releases.</p>
       <form action={endpoint} method="post" className={form}>
         <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
-        <label className="grid gap-1">Script <select className={input} name="script"><option value="mining">Mining</option>
-          <option value="motherlode-mine">Motherlode Mine</option>
-          <option value="woodcutting">Woodcutting</option></select></label>
+        <label className="grid gap-1">Script <select className={input} name="script">
+          {Array.from(new Set(rows.map(row => String(row.id)))).map(id =>
+            <option key={id} value={id}>{id.replaceAll("-", " ")}</option>)}
+        </select></label>
         <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
         <button className={input} name="action" value="grant">Grant access</button>
+        <button className={input} name="action" value="grant-test">Grant quest tester access</button>
         <button className={input} name="action" value="revoke">Revoke access</button>
       </form>
     </section>

@@ -9,13 +9,17 @@ export const scriptEntries = {
   "motherlode-mine": "example.matrix.MotherlodeMineScript",
   woodcutting: "example.matrix.WoodcuttingScript",
 } as const;
-export type ScriptId = keyof typeof scriptEntries;
+export type QuestId = `quest-${number}`;
+export type ScriptId = keyof typeof scriptEntries | QuestId;
+export function isQuest(value: unknown): value is QuestId {
+  return typeof value === "string" && /^quest-(0|[1-9][0-9]{0,8})$/.test(value);
+}
 export const sdkCompatibility = "matrix-script-sdk-1";
 export const versionPattern = /^[0-9]{1,6}(\.[0-9]{1,6}){2}$/;
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 export function isScript(value: unknown): value is ScriptId {
-  return typeof value === "string" && Object.hasOwn(scriptEntries, value);
+  return typeof value === "string" && (Object.hasOwn(scriptEntries, value) || isQuest(value));
 }
 
 export function compatible(launcher: string, minimum: string) {
@@ -35,11 +39,11 @@ export function readScriptManifest(bytes: Buffer, signature: string, publicKey: 
     throw new Error("Script publisher signature did not verify.");
   }
   const raw = bytes.toString("utf8");
-  const match = /^MATRIX-SCRIPT-PACKAGE-1\nkeyId=matrix-script-1\nscript=([a-z]+(?:-[a-z]+)*)\nversion=([0-9.]+)\nsize=([1-9][0-9]{0,6})\nsha256=([0-9a-f]{64})\nentry=([A-Za-z.]+)\njava=24\nlauncher=([0-9.]+)\nsdk=matrix-script-sdk-1\n$/.exec(raw);
+  const match = /^MATRIX-SCRIPT-PACKAGE-1\nkeyId=matrix-script-1\nscript=([a-z]+(?:-[a-z0-9]+)*)\nversion=([0-9.]+)\nsize=([1-9][0-9]{0,6})\nsha256=([0-9a-f]{64})\nentry=([A-Za-z.]+)\njava=24\nlauncher=([0-9.]+)\nsdk=matrix-script-sdk-1\n$/.exec(raw);
   if (!match || match[0] !== raw) throw new Error("Invalid script manifest.");
   const [, script, version, sizeText, digest, entry, launcher] = match;
   const size = Number(sizeText);
-  if (!isScript(script) || entry !== scriptEntries[script] || !versionPattern.test(version) ||
+  if (!isScript(script) || entry !== (isQuest(script) ? "example.matrix.QuestScript" : scriptEntries[script]) || !versionPattern.test(version) ||
       !versionPattern.test(launcher) || size > jarLimit) throw new Error("Unsupported script package.");
   return { raw, script, version, size, digest, entry, launcher, manifestDigest: sha256(bytes) };
 }

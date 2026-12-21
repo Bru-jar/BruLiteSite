@@ -68,6 +68,8 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
     await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
     await registry.exec(`
       DELETE FROM matrix_scripts.listings WHERE id = 'motherlode-mine';
+      ALTER TABLE matrix_scripts.listings DROP COLUMN development_version;
+      ALTER TABLE matrix_scripts.grants DROP COLUMN tester;
       ALTER TABLE matrix_scripts.listings
         DROP CONSTRAINT listings_id_check,
         ADD CONSTRAINT listings_id_check CHECK (id IN ('mining', 'woodcutting'));
@@ -79,6 +81,9 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
     const upgrade = await readFile("scripts/matrix-scripts-motherlode.sql", "utf8");
     await registry.exec(upgrade);
     await registry.exec(upgrade);
+    const quests = await readFile("scripts/matrix-scripts-quests.sql", "utf8");
+    await registry.exec(quests);
+    await registry.exec(quests);
     const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
     expect(listings.rows).toEqual([
       { id: "mining", published_version: "0.0.3" },
@@ -176,6 +181,70 @@ describe("Matrix desktop script service", () => {
     await db.query(`INSERT INTO matrix_scripts.run_statistics (account_id, run_id, active_seconds, xp)
       VALUES ($1, $2, 36, 40)`, [staff, "01ac0ad9-4370-49fa-8f68-1fe20ada02f6"]);
     expect(await (await request(["statistics"])).text()).toBe("MATRIX-RUN-TOTALS-1\n63\n150\n99\n190\n");
+  });
+
+  it("keeps customers on the published quest during development and drops expired grants", async () => {
+    state.admin = true;
+    const script = "quest-0";
+    const list = async () => (await request(["catalog", "quests"])).text();
+    const empty = "MATRIX-QUEST-CATALOG-1\n";
+    await db.exec(`
+      INSERT INTO matrix_scripts.listings(id) VALUES ('quest-0');
+      INSERT INTO matrix_scripts.releases(script_id, version, digest, manifest_digest, manifest, signature)
+        VALUES ('quest-0', '1.0.0', 'a', 'a', 'a', 'a'), ('quest-0', '1.1.0', 'b', 'b', 'b', 'b');
+    `);
+    expect((await change("publish", script, { version: "1.0.0" })).status).toBe(303);
+    expect((await change("develop", script, { version: "1.1.0" })).status).toBe(303);
+    expect(await list()).toBe(empty);
+    expect((await change("grant", script, { account, expires: "" })).status).toBe(303);
+    expect(await list()).toBe(empty + "quest-0\t1.0.0\tpublished\n");
+    expect((await change("grant-test", script, { account, expires: "" })).status).toBe(303);
+    expect(await list()).toBe(empty + "quest-0\t1.1.0\tdevelopment\n");
+    expect((await change("end-development", script, { version: "1.1.0" })).status).toBe(303);
+    expect(await list()).toBe(empty + "quest-0\t1.0.0\tpublished\n");
+    await db.exec("UPDATE matrix_scripts.grants SET expires_at = now() - interval '1 minute' WHERE script_id = 'quest-0'");
+    expect(await list()).toBe(empty);
+    expect((await request(["offer", script])).status).toBe(403);
+    expect((await change("grant-test", "mining", { account, expires: "" })).status).toBe(400);
+  });
+
+  it.skipIf(!fixtures || !process.env.MATRIX_QUEST_TEST_PACKAGES)("isolates quest releases, tester grants and start decisions", async () => {
+    state.admin = true;
+    const list = async () => (await request(["catalog", "quests"])).text();
+    const empty = "MATRIX-QUEST-CATALOG-1\n";
+    const version = "0.0.1";
+    const first = "quest-17229";
+    const second = "quest-17";
+    for (const script of [first, second]) {
+      const { jar, manifest, signature } = await releaseFixture(script);
+      const form = new FormData();
+      form.set("action", "upload");
+      for (const [name, bytes] of Object.entries({ jar, manifest, signature }))
+        form.set(name, new Blob([new Uint8Array(bytes)]), name);
+      expect((await staffRequest(form)).status).toBe(303);
+      expect((await change("grant", script, { account, expires: "" })).status).toBe(303);
+    }
+    expect(await list()).toBe(empty);
+    expect((await change("develop", first, { version })).status).toBe(303);
+    expect(await list()).toBe(empty);
+    expect((await request(["offer", first])).status).toBe(403);
+    expect((await change("grant-test", first, { account, expires: "" })).status).toBe(303);
+    expect(await list()).toBe(empty + first + "\t0.0.1\tdevelopment\n");
+    expect((await request(["offer", first])).status).toBe(200);
+    expect((await change("publish", second, { version })).status).toBe(303);
+    expect((await list()).split("\n")).toContain(second + "\t0.0.1\tpublished");
+    expect(await (await request(["catalog"])).text()).not.toContain("quest-");
+    expect((await change("publish", first, { version })).status).toBe(303);
+    expect(await list()).not.toContain("development");
+    const digest = createHash("sha256").update((await releaseFixture(first)).manifest).digest("hex");
+    const start = () => request(["start", first, version, digest], "b".repeat(64));
+    expect((await start()).status).toBe(200);
+    expect((await request(["download", second, version, digest])).status).toBe(409);
+    expect((await change("withdraw", first, { version })).status).toBe(303);
+    expect((await start()).status).toBe(403);
+    expect(await list()).toBe(empty + second + "\t0.0.1\tpublished\n");
+    expect((await change("revoke", second, { account })).status).toBe(303);
+    expect(await list()).toBe(empty);
   });
 
   for (const script of ["mining", "woodcutting", "motherlode-mine"]) {
