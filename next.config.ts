@@ -13,8 +13,9 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/matrix-releases/pc-pilot-v2/artifacts/:sha([0-9a-f]{64}).msi",
-        destination:
-          "https://eag9oedi9a2qu4zn.public.blob.vercel-storage.com/matrix-launchers/pc-pilot-v2/artifacts/:sha.msi",
+        destination: process.env.MATRIX_LAUNCHER_STORAGE === "r2"
+          ? "https://downloads.matrixclient.net/matrix-launchers/pc-pilot-v2/artifacts/:sha.msi"
+          : "https://eag9oedi9a2qu4zn.public.blob.vercel-storage.com/matrix-launchers/pc-pilot-v2/artifacts/:sha.msi",
       },
     ];
   },

@@ -4,6 +4,14 @@ Open **Beta → Manage Matrix scripts** at `/matrix/scripts` to upload signed Mi
 
 On an existing marketplace database, apply `scripts/matrix-scripts-motherlode.sql` before enabling the new catalogue entry in the site. The migration adds an unpublished Motherlode Mine listing and preserves existing releases and grants. For a fresh database, `scripts/matrix-scripts.sql` creates all three listings.
 
+## Storage migration
+
+The server reads `MATRIX_SCRIPT_STORAGE`. Unset or `blob` retains private Vercel Blob. For `r2`, set server-only `MATRIX_R2_ACCOUNT_ID`, `MATRIX_R2_PACKAGES_ACCESS_KEY_ID` and `MATRIX_R2_PACKAGES_SECRET_ACCESS_KEY`. Use an object read/write credential scoped to the private `matrix-packages` bucket. Leave its public endpoints disabled. Keep the namespace, publisher pin and database unchanged. Keep Android delivery and the public image store separate.
+
+Restore each published JAR as `<lowercase SHA-256>.jar` in a private archive directory outside source control. From the website checkout run `npx tsx scripts/restore-matrix-packages.ts <directory>` with production database access and the existing publisher pin and namespace. This checks the signed manifests and all JARs without writing. With R2 selected in the migration shell, repeat with `--apply` to create and compare immutable objects. The tool never edits listings or grants. Inventory any additional development or historical releases separately before retiring Blob.
+
+Check the restored objects before enabling the production flag. Verify entitled first download, warm start, denied download, revocation and quest discovery. No automatic fallback to another store. To revert, restore the prior flag and redeploy only after verifying the original objects are available.
+
 ## Isolated preview
 
 - Link the feature branch to the existing BruLiteSite Vercel project and confirm its exact preview origin. Configure the site's existing staff web sign-in and Matrix desktop sign-in on that origin, with the approved test account. Point `NEXT_PUBLIC_APP_URL` and `MATRIX_AUTH_ORIGIN` to the preview.

@@ -1,28 +1,25 @@
 import { neon } from "@neondatabase/serverless";
-import { get, put } from "@vercel/blob";
+import { packageStore } from "@/lib/matrix-package-store";
 import { randomUUID } from "node:crypto";
 import { readMatrixAuthConfig, verifiedMatrixDesktopSession } from "@/lib/matrix-auth/handler";
 import { matrixAuthStore } from "@/lib/matrix-auth/store";
 import {
   compatible, isQuest, isScript, jarLimit, manifestLimit, readScriptManifest, sdkCompatibility,
-  verifyScriptJar, versionPattern,
+  packagePath, verifyScriptJar, versionPattern,
 } from "@/lib/matrix-script-package";
 import type { QuestId, ScriptId } from "@/lib/matrix-script-package";
 
 export const privateHeaders = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 export const reply = (message: string, status = 200) => new Response(message, { status, headers: privateHeaders });
-const hexDigest = /^[0-9a-f]{64}$/;
 const accountId = /^[0-9]{17,20}$/;
 
 export function scriptMarket() {
   const database = process.env.DATABASE_URL?.trim();
-  const token = process.env.MATRIX_PACKAGE_READ_WRITE_TOKEN?.trim();
   const key = process.env.MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY?.trim();
   const namespace = process.env.MATRIX_SCRIPT_PACKAGE_NAMESPACE?.trim();
-  const storeId = (value?: string) => /^vercel_blob_rw_([A-Za-z0-9]+)_/.exec(value?.trim() ?? "")?.[1].toLowerCase();
-  if (!database || !token || !storeId(token) || storeId(token) === storeId(process.env.BLOB_READ_WRITE_TOKEN) ||
-      !key || !namespace || !/^[a-z0-9-]{1,40}$/.test(namespace)) throw new Error("Matrix script marketplace is unavailable.");
-  return { sql: neon(database), token, key, namespace };
+  if (!database || !key || !namespace || !/^[a-z0-9-]{1,40}$/.test(namespace))
+    throw new Error("Matrix script marketplace is unavailable.");
+  return { sql: neon(database), packages: packageStore(), key, namespace };
 }
 type Market = ReturnType<typeof scriptMarket>;
 const catalogueArtwork = new Set(["mining", "woodcutting", "motherlode-mine"]);
@@ -55,11 +52,6 @@ export async function marketAccount(request: Request, market: Market) {
   if (typeof config === "string") throw new Error("Matrix sign-in is unavailable.");
   return verifiedMatrixDesktopSession(request, config.allowedUserId,
     matrixAuthStore((statement, parameters) => market.sql.query(statement, parameters)));
-}
-
-function objectPath(market: Market, script: ScriptId, version: string, digest: string) {
-  if (!versionPattern.test(version) || !hexDigest.test(digest)) throw new Error("Invalid script object identity.");
-  return `matrix/script-market/${market.namespace}/${script}/${version}/${digest}/script.jar`;
 }
 
 type Release = { script_id: ScriptId; version: string; digest: string; manifest_digest: string;
@@ -125,11 +117,10 @@ export async function serveMarket(request: Request, operation: string[]) {
     return reply("The published script changed. Start again.", 409);
   }
   if (request.method === "GET" && action === "download") {
-    const object = await get(objectPath(market, script, version, row.digest), {
-      token: market.token, access: "private", useCache: false, abortSignal: request.signal,
-    });
-    if (object?.statusCode !== 200) return reply("The script package is unavailable.", 503);
-    return new Response(object.stream, { headers: { ...privateHeaders, "Content-Type": "application/octet-stream" } });
+    const stream = await market.packages.read(packagePath(market.namespace, script, version, row.digest), request.signal)
+      .catch(() => null);
+    if (!stream) return reply("The script package is unavailable.", 503);
+    return new Response(stream, { headers: { ...privateHeaders, "Content-Type": "application/octet-stream" } });
   }
   if (request.method === "POST" && action === "start") {
     return reply(["MATRIX-SCRIPT-START-1", nonce, account, script, version, digest,
@@ -201,17 +192,15 @@ export async function storeRelease(market: Market, actor: string, form: FormData
     }
     return;
   }
-  const pathname = objectPath(market, manifest.script, manifest.version, manifest.digest);
+  const pathname = packagePath(market.namespace, manifest.script, manifest.version, manifest.digest);
   try {
-    await put(pathname, bytes, { token: market.token, access: "private", addRandomSuffix: false,
-      allowOverwrite: false, contentType: "application/octet-stream" });
+    await market.packages.create(pathname, bytes);
   } catch (error) {
     // A previous upload may have stored the object before the database write completed.
-    const existingObject = await get(pathname, { token: market.token, access: "private", useCache: false })
-      .catch(() => null);
-    if (existingObject?.statusCode !== 200) throw error;
+    const stream = await market.packages.read(pathname).catch(() => null);
+    if (!stream) throw error;
     const stored = await boundedBody(new Request("https://matrix.invalid", {
-      method: "POST", body: existingObject.stream, duplex: "half",
+      method: "POST", body: stream, duplex: "half",
     } as RequestInit), manifest.size);
     if (!stored.equals(bytes)) throw error;
   }

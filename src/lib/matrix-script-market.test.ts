@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const fixtures = process.env.MATRIX_SCRIPT_TEST_PACKAGES;
@@ -124,6 +125,7 @@ async function releaseFixture(script: string) {
 describe("Matrix desktop script service", () => {
   beforeAll(async () => {
     vi.stubEnv("DATABASE_URL", "postgresql://preview.invalid/db");
+    vi.stubEnv("MATRIX_SCRIPT_STORAGE", "blob");
     vi.stubEnv("MATRIX_PACKAGE_READ_WRITE_TOKEN", "vercel_blob_rw_storage_test");
     vi.stubEnv("MATRIX_SCRIPT_PACKAGE_NAMESPACE", "preview-fixture");
     vi.stubEnv("MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY", fixtures
@@ -246,6 +248,58 @@ describe("Matrix desktop script service", () => {
     expect((await change("revoke", second, { account })).status).toBe(303);
     expect(await list()).toBe(empty);
   });
+
+  it.skipIf(!fixtures)("preserves private R2 packages across a failed database write and rejects mismatches", async () => {
+    const { jar, manifest, signature } = await releaseFixture("mining");
+    const upload = () => {
+      const form = new FormData();
+      form.set("action", "upload");
+      for (const [name, bytes] of Object.entries({ jar, manifest, signature }))
+        form.set(name, new Blob([new Uint8Array(bytes)]), name);
+      return staffRequest(form);
+    };
+    const dbCopy = await db.dumpDataDir();
+    const previous = db;
+    db = new PGlite({ loadDataDir: dbCopy });
+    // Model the promise overload only. The SDK also declares a void callback overload.
+    const client: { send(command: GetObjectCommand | PutObjectCommand): Promise<unknown> } = S3Client.prototype;
+    const send = vi.spyOn(client, "send").mockRejectedValue(new Error("Unexpected storage request"));
+    try {
+      state.admin = true;
+      vi.stubEnv("MATRIX_SCRIPT_STORAGE", "r2");
+      vi.stubEnv("MATRIX_R2_ACCOUNT_ID", "e".repeat(32));
+      vi.stubEnv("MATRIX_R2_PACKAGES_ACCESS_KEY_ID", "fixture");
+      vi.stubEnv("MATRIX_R2_PACKAGES_SECRET_ACCESS_KEY", "fixture");
+      const read = (body: Buffer) => ({ Body: { transformToWebStream: () => new Response(new Uint8Array(body)).body } });
+      const conflict = new Error("PreconditionFailed");
+      send.mockRejectedValueOnce(conflict).mockResolvedValueOnce(read(Buffer.alloc(jar.length)));
+      expect((await upload()).status).toBe(400);
+      send.mockRejectedValueOnce(conflict).mockResolvedValueOnce(read(jar));
+      expect((await upload()).status).toBe(303);
+      expect(send.mock.calls[0][0]).toBeInstanceOf(PutObjectCommand);
+      expect(send.mock.calls[0][0].input).toMatchObject({
+        Bucket: "matrix-packages", IfNoneMatch: "*", CacheControl: "private, no-store",
+        Key: `matrix/script-market/preview-fixture/mining/0.0.1/${createHash("sha256").update(jar).digest("hex")}/script.jar`,
+      });
+      const path = ["download", "mining", "0.0.1", createHash("sha256").update(manifest).digest("hex")];
+      expect((await change("publish", "mining", { version: "0.0.1" })).status).toBe(303);
+      expect((await request(path)).status).toBe(403);
+      expect(send).toHaveBeenCalledTimes(4);
+      expect((await change("grant", "mining", { account, expires: "" })).status).toBe(303);
+      send.mockResolvedValueOnce(read(jar)).mockRejectedValueOnce(new Error("Private bucket unavailable"));
+      const result = await request(path);
+      expect(result.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(Buffer.from(await result.arrayBuffer())).toEqual(jar);
+      expect(send.mock.calls[4][0]).toBeInstanceOf(GetObjectCommand);
+      expect((await request(path)).status).toBe(503);
+      expect(send).toHaveBeenCalledTimes(6);
+    } finally {
+      send.mockRestore();
+      vi.stubEnv("MATRIX_SCRIPT_STORAGE", "blob");
+      await db.close();
+      db = previous;
+    }
+  }, 15_000);
 
   for (const script of ["mining", "woodcutting", "motherlode-mine"]) {
     it.skipIf(!fixtures || script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {

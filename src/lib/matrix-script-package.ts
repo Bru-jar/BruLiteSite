@@ -22,6 +22,12 @@ export function isScript(value: unknown): value is ScriptId {
   return typeof value === "string" && (Object.hasOwn(scriptEntries, value) || isQuest(value));
 }
 
+export function packagePath(namespace: string, script: ScriptId, version: string, digest: string) {
+  if (!/^[a-z0-9-]{1,40}$/.test(namespace) || !isScript(script) || !versionPattern.test(version) ||
+      !/^[0-9a-f]{64}$/.test(digest)) throw new Error("Invalid script object identity.");
+  return `matrix/script-market/${namespace}/${script}/${version}/${digest}/script.jar`;
+}
+
 export function compatible(launcher: string, minimum: string) {
   if (!versionPattern.test(launcher) || !versionPattern.test(minimum)) return false;
   const actual = launcher.split(".").map(Number);
