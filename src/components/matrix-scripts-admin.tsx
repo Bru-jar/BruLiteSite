@@ -1,6 +1,13 @@
 import { scriptMarket } from "@/lib/matrix-script-market";
 import { PageHeader } from "@/components/ui";
 
+import names from "@/lib/matrix-quest-names.json";
+
+// QuestTab.catalogForModule(SCENE_QUALIFICATION_SHA256), keyed by signed package ID.
+function label(id: string, fallback = id) {
+  return Object.hasOwn(names, id) ? names[id as keyof typeof names] : fallback;
+}
+
 const input = "rounded border border-border bg-surface px-2 py-1";
 const form = "flex flex-wrap items-end gap-3";
 
@@ -42,7 +49,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
           const testing = version !== null && row.development_version === version;
           const published = version !== null && row.published_version === version;
           return <li key={script + ":" + (version ?? "")} className="flex flex-wrap items-center gap-3">
-            <span>{script} {version ?? "has no releases"} {testing && "Development "} {published && "· Published"}</span>
+            <span>{label(script)} {version ?? "has no releases"} {testing && "Development "} {published && "· Published"}</span>
             {version && <form action={endpoint} method="post">
               <input type="hidden" name="script" value={script} />
               <input type="hidden" name="version" value={version} />
@@ -65,7 +72,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
         <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
         <label className="grid gap-1">Script <select className={input} name="script">
           {Array.from(new Set(rows.map(row => String(row.id)))).map(id =>
-            <option key={id} value={id}>{id.replaceAll("-", " ")}</option>)}
+            <option key={id} value={id}>{label(id, id.replaceAll("-", " "))}</option>)}
         </select></label>
         <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
         <button className={input} name="action" value="grant">Grant access</button>
