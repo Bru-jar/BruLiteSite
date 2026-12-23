@@ -2,7 +2,7 @@
 
 Open **Beta → Manage Matrix scripts** at `/matrix/scripts` to upload signed Mining, Motherlode Mine and Woodcutting packages. Uploading creates a draft. Publish selects the release for new starts. Withdraw stops new starts for that version. The Account access form grants or revokes a script for a Matrix account's Discord ID.
 
-On an existing marketplace database, apply `scripts/matrix-scripts-motherlode.sql` before enabling the new catalogue entry in the site. The migration adds an unpublished Motherlode Mine listing and preserves existing releases and grants. For a fresh database, `scripts/matrix-scripts.sql` creates all three listings.
+For an existing marketplace, apply outstanding migrations in order. The original Motherlode migration precedes `scripts/matrix-scripts-quests.sql`, followed by `scripts/matrix-scripts-thieving.sql`. The latter preserves existing releases and grants and adds an unpublished Thieving listing. For a fresh database, `scripts/matrix-scripts.sql` creates all four standalone listings. Publishing and granting account access remain separate staff actions.
 
 ## Storage migration
 

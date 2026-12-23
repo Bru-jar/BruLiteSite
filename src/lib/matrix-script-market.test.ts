@@ -12,7 +12,7 @@ const staff = "123456789012345679";
 const credential = "A".repeat(43);
 const authorization = "Bearer " + credential;
 const origin = "https://preview.matrix.invalid";
-const header = { Authorization: authorization, "X-Matrix-Launcher": "0.0.1", "X-Matrix-SDK": "matrix-script-sdk-1" };
+const header = { Authorization: authorization, "X-Matrix-Launcher": "0.1.326", "X-Matrix-SDK": "matrix-script-sdk-1" };
 const state = vi.hoisted(() => ({ admin: false, objects: new Map<string, Uint8Array>() }));
 let db: PGlite;
 
@@ -68,7 +68,7 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
   try {
     await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
     await registry.exec(`
-      DELETE FROM matrix_scripts.listings WHERE id = 'motherlode-mine';
+      DELETE FROM matrix_scripts.listings WHERE id IN ('motherlode-mine', 'thieving');
       ALTER TABLE matrix_scripts.listings DROP COLUMN development_version;
       ALTER TABLE matrix_scripts.grants DROP COLUMN tester;
       ALTER TABLE matrix_scripts.listings
@@ -85,10 +85,14 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
     const quests = await readFile("scripts/matrix-scripts-quests.sql", "utf8");
     await registry.exec(quests);
     await registry.exec(quests);
+    const thieving = await readFile("scripts/matrix-scripts-thieving.sql", "utf8");
+    await registry.exec(thieving);
+    await registry.exec(thieving);
     const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
     expect(listings.rows).toEqual([
       { id: "mining", published_version: "0.0.3" },
       { id: "motherlode-mine", published_version: null },
+      { id: "thieving", published_version: null },
       { id: "woodcutting", published_version: null },
     ]);
     const releases = await registry.query("SELECT script_id, version FROM matrix_scripts.releases");
@@ -301,7 +305,7 @@ describe("Matrix desktop script service", () => {
     }
   }, 15_000);
 
-  for (const script of ["mining", "woodcutting", "motherlode-mine"]) {
+  for (const script of ["mining", "woodcutting", "thieving", "motherlode-mine"]) {
     it.skipIf(!fixtures || script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
       const { manifest, jar, signature } = await releaseFixture(script);
       const digest = createHash("sha256").update(manifest).digest("hex");

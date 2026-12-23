@@ -9,6 +9,7 @@ export const metadata = { title: "Script Library", robots: { index: false, follo
 const titles = {
   mining: "Mining",
   woodcutting: "Woodcutting",
+  thieving: "Thieving",
   "motherlode-mine": "Motherlode Mine",
 } as const;
 
