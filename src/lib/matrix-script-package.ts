@@ -9,6 +9,7 @@ export const scriptEntries = {
   "motherlode-mine": "example.matrix.MotherlodeMineScript",
   woodcutting: "example.matrix.WoodcuttingScript",
   thieving: "example.matrix.ThievingScript",
+  wintertodt: "example.matrix.WintertodtScript",
 } as const;
 export type QuestId = `quest-${number}`;
 export type ScriptId = keyof typeof scriptEntries | QuestId;

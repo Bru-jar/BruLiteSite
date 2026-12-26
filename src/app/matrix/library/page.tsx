@@ -10,6 +10,7 @@ const titles = {
   mining: "Mining",
   woodcutting: "Woodcutting",
   thieving: "Thieving",
+  wintertodt: "Wintertodt",
   "motherlode-mine": "Motherlode Mine",
 } as const;
 

@@ -6,6 +6,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const fixtures = process.env.MATRIX_SCRIPT_TEST_PACKAGES;
+const wintertodtJar = process.env.MATRIX_WINTERTODT_TEST_JAR;
 const motherlodeJar = process.env.MATRIX_MOTHERLODE_TEST_JAR;
 const account = "123456789012345678";
 const staff = "123456789012345679";
@@ -68,7 +69,7 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
   try {
     await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
     await registry.exec(`
-      DELETE FROM matrix_scripts.listings WHERE id IN ('motherlode-mine', 'thieving');
+      DELETE FROM matrix_scripts.listings WHERE id IN ('motherlode-mine', 'thieving', 'wintertodt');
       ALTER TABLE matrix_scripts.listings DROP COLUMN development_version;
       ALTER TABLE matrix_scripts.grants DROP COLUMN tester;
       ALTER TABLE matrix_scripts.listings
@@ -88,11 +89,15 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
     const thieving = await readFile("scripts/matrix-scripts-thieving.sql", "utf8");
     await registry.exec(thieving);
     await registry.exec(thieving);
+    const wintertodt = await readFile("scripts/matrix-scripts-wintertodt.sql", "utf8");
+    await registry.exec(wintertodt);
+    await registry.exec(wintertodt);
     const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
     expect(listings.rows).toEqual([
       { id: "mining", published_version: "0.0.3" },
       { id: "motherlode-mine", published_version: null },
       { id: "thieving", published_version: null },
+      { id: "wintertodt", published_version: null },
       { id: "woodcutting", published_version: null },
     ]);
     const releases = await registry.query("SELECT script_id, version FROM matrix_scripts.releases");
@@ -107,12 +112,12 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
 }, 15_000);
 
 async function releaseFixture(script: string) {
-  if (script === "motherlode-mine") {
-    const jar = await readFile(motherlodeJar!);
+  if (script === "motherlode-mine" || script === "wintertodt") {
+    const jar = await readFile(script === "wintertodt" ? wintertodtJar! : motherlodeJar!);
     const digest = createHash("sha256").update(jar).digest("hex");
     const manifest = Buffer.from([
-      "MATRIX-SCRIPT-PACKAGE-1", "keyId=matrix-script-1", "script=motherlode-mine", "version=0.0.1",
-      "size=" + jar.length, "sha256=" + digest, "entry=example.matrix.MotherlodeMineScript",
+      "MATRIX-SCRIPT-PACKAGE-1", "keyId=matrix-script-1", "script=" + script, "version=0.0.1",
+      "size=" + jar.length, "sha256=" + digest, script === "wintertodt" ? "entry=example.matrix.WintertodtScript" : "entry=example.matrix.MotherlodeMineScript",
       "java=24", "launcher=0.0.1", "sdk=matrix-script-sdk-1", "",
     ].join("\n"), "utf8");
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -305,8 +310,8 @@ describe("Matrix desktop script service", () => {
     }
   }, 15_000);
 
-  for (const script of ["mining", "woodcutting", "thieving", "motherlode-mine"]) {
-    it.skipIf(!fixtures || script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
+  for (const script of ["mining", "woodcutting", "thieving", "motherlode-mine", "wintertodt"]) {
+    it.skipIf(script === "wintertodt" ? !wintertodtJar : !fixtures || script === "motherlode-mine" && !motherlodeJar)(`uploads, publishes and independently authorizes ${script}`, async () => {
       const { manifest, jar, signature } = await releaseFixture(script);
       const digest = createHash("sha256").update(manifest).digest("hex");
       const upload = (bytes: Buffer) => {
