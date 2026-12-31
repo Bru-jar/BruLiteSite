@@ -21,11 +21,16 @@ test("release and grant labels use quest titles while actions keep signed IDs", 
   expect(html).toContain('name="script" value="quest-17229"');
   expect(html).toContain('<option value="motherlode-mine">motherlode mine</option>');
   expect(html).toContain('<option value="thieving">thieving</option>');
-  expect(html.match(/value="grant-candidate"/g)).toHaveLength(3);
-  expect(html.match(/value="revoke-candidate"/g)).toHaveLength(3);
+  expect(html.match(/value="grant-candidate"/g)).toHaveLength(1);
+  expect(html.match(/value="revoke-candidate"/g)).toHaveLength(1);
   expect(html).toContain('value="end-development"');
-  const buttons = html.match(/<button [^>]*value="grant-candidate"[^>]*>/g) ?? [];
-  expect(buttons.filter(button => !button.includes("disabled"))).toHaveLength(1);
+  expect(html).toContain("account builder · 0.0.3");
+  expect(html).toContain("woodcutting · No candidate");
+  expect(html).toContain('<optgroup label="Quests">');
+  expect(html).not.toContain('value="grant-test"');
+  expect(html.match(/name="account"/g)).toHaveLength(2);
+  expect(html.match(/name="expires"/g)).toHaveLength(2);
+  expect(html.match(/<button [^>]*disabled=""[^>]*>/g)).toHaveLength(4);
   expect(html).toMatch(/quest-999999<\/h3><p [^>]*>No releases/);
 });
 

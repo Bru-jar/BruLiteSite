@@ -1,3 +1,4 @@
+import { ScriptAccess } from "./script-access";
 import { ScriptReleases, type ScriptGroup } from "./script-releases";
 import { candidateScripts, isCandidateScript } from "@/lib/matrix-script-package";
 import { scriptMarket } from "@/lib/matrix-script-market";
@@ -49,6 +50,11 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
 
   return <div className="space-y-8">
     <PageHeader title="Matrix scripts" subtitle="Publishing and account access" />
+    <nav aria-label="Script management" className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-primary">
+      <a className="hover:underline" href="#versions-heading">Releases</a>
+      <a className="hover:underline" href="#candidate-heading">Candidate access</a>
+      <a className="hover:underline" href="#access-heading">Account access</a>
+    </nav>
     {saved && <p role="status">Marketplace update saved.</p>}
     <section className="space-y-3" aria-labelledby="upload-heading">
       <h2 id="upload-heading" className="text-lg font-semibold">Upload a draft</h2>
@@ -61,36 +67,9 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
       </form>
     </section>
     <ScriptReleases groups={Array.from(groups.values())} endpoint={endpoint} />
-    <section className="space-y-3" aria-labelledby="candidate-heading">
-      <h2 id="candidate-heading" className="text-lg font-semibold">Candidate access</h2>
-      <p>Grant each script separately for the selected version. Published access stays separate.</p>
-      {candidateScripts.map(script => {
-        const version = rows.find(row => row.id === script)?.development_version;
-        return <form key={script} action={endpoint} method="post" className={form}>
-          <span>{script} · {version || "No candidate"}</span>
-          <input type="hidden" name="script" value={script} />
-          <input type="hidden" name="version" value={version ?? ""} />
-          <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
-          <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
-          <button className={input} name="action" value="grant-candidate" disabled={!version}>Grant candidate</button>
-          <button className={input} name="action" value="revoke-candidate">Revoke candidate</button>
-        </form>;
-      })}
-    </section>
-    <section className="space-y-3" aria-labelledby="access-heading">
-      <h2 id="access-heading" className="text-lg font-semibold">Account access</h2>
-      <p>Quest testers receive the development version when available. Grant access returns them to published releases.</p>
-      <form action={endpoint} method="post" className={form}>
-        <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
-        <label className="grid gap-1">Script <select className={input} name="script">
-          {Array.from(groups.keys()).map(id =>
-            <option key={id} value={id}>{label(id, id.replaceAll("-", " "))}</option>)}
-        </select></label>
-        <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
-        <button className={input} name="action" value="grant">Grant access</button>
-        <button className={input} name="action" value="grant-test">Grant quest tester access</button>
-        <button className={input} name="action" value="revoke">Revoke access</button>
-      </form>
-    </section>
+    <ScriptAccess endpoint={endpoint} candidates={candidateScripts}
+      listings={Array.from(groups.values(), ({ id, published, candidate }) => ({
+        id, title: label(id, id.replaceAll("-", " ")), published, candidate,
+      })).sort((a, b) => a.title.localeCompare(b.title, "en"))} />
   </div>;
 }
