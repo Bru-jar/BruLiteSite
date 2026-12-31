@@ -52,9 +52,9 @@ function change(action: string, script: string, fields: Record<string, string>) 
   return staffRequest(form);
 }
 
-function request(operation: string[], nonce?: string) {
+function request(operation: string[], nonce?: string, headers = header) {
   return serveMarket(new Request(origin + "/api/matrix/scripts/" + operation.join("/"), {
-    method: nonce ? "POST" : "GET", headers: header, body: nonce,
+    method: nonce ? "POST" : "GET", headers, body: nonce,
   }), operation);
 }
 
@@ -64,12 +64,13 @@ function catalogueRequest(accept: string) {
   }), ["catalog"]);
 }
 
-it("adds Motherlode to an existing catalogue and preserves the existing release and grant", async () => {
+it("upgrades the script catalogue through Builder and preserves the existing release and grant", async () => {
   const registry = new PGlite();
   try {
     await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
     await registry.exec(`
-      DELETE FROM matrix_scripts.listings WHERE id IN ('motherlode-mine', 'thieving', 'wintertodt');
+      DROP TABLE matrix_scripts.candidate_grants;
+      DELETE FROM matrix_scripts.listings WHERE id IN ('account-builder', 'motherlode-mine', 'thieving', 'wintertodt');
       ALTER TABLE matrix_scripts.listings DROP COLUMN development_version;
       ALTER TABLE matrix_scripts.grants DROP COLUMN tester;
       ALTER TABLE matrix_scripts.listings
@@ -92,8 +93,12 @@ it("adds Motherlode to an existing catalogue and preserves the existing release 
     const wintertodt = await readFile("scripts/matrix-scripts-wintertodt.sql", "utf8");
     await registry.exec(wintertodt);
     await registry.exec(wintertodt);
+    const builder = await readFile("scripts/matrix-scripts-builder.sql", "utf8");
+    await registry.exec(builder);
+    await registry.exec(builder);
     const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
     expect(listings.rows).toEqual([
+      { id: "account-builder", published_version: null },
       { id: "mining", published_version: "0.0.3" },
       { id: "motherlode-mine", published_version: null },
       { id: "thieving", published_version: null },
@@ -355,4 +360,135 @@ describe("Matrix desktop script service", () => {
       expect(audit.rows).toEqual(["upload", "publish", "grant", "revoke", "withdraw"].map(action => ({action})));
     });
   }
+
+  it("isolates version-specific candidates from stable access and quest testers", async () => {
+    const script = "account-builder";
+    const grant = { account, expires: "", version: "1.0.1" };
+    const catalogue = async () => (await request(["candidate", "catalog"])).json();
+    expect((await serveMarket(new Request(origin), ["candidate", "catalog"])).status).toBe(401);
+    state.admin = true;
+    await db.exec(`
+      INSERT INTO matrix_scripts.releases (script_id, version, digest, manifest_digest, manifest, signature)
+        SELECT 'account-builder', v, 'fixture', 'fixture', 'fixture', 'fixture'
+        FROM (VALUES ('1.0.0'), ('1.0.1'), ('1.0.2')) versions(v);
+    `);
+    expect((await change("publish", script, { version: "1.0.0" })).status).toBe(303);
+    expect((await change("grant", script, grant)).status).toBe(303);
+    expect((await change("grant-candidate", script, grant)).status).toBe(400);
+    expect((await change("develop", script, grant)).status).toBe(303);
+    expect((await change("grant-test", script, grant)).status).toBe(400);
+    expect((await change("grant-candidate", "wintertodt", grant)).status).toBe(400);
+    expect((await request(["candidate", "offer", "quest-1"])).status).toBe(404);
+    expect(await catalogue()).toEqual([]);
+    expect((await request(["candidate", "offer", script])).status).toBe(403);
+    expect((await change("grant-candidate", script, grant)).status).toBe(303);
+    expect((await change("grant-candidate", script, { ...grant, account: staff })).status).toBe(303);
+    expect((await change("revoke-candidate", script, grant)).status).toBe(303);
+    expect(await catalogue()).toEqual([]);
+    expect((await change("grant-candidate", script, grant)).status).toBe(303);
+    expect(await catalogue()).toEqual([{ script, version: grant.version, available: true }]);
+    expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "1.0.0", available: true });
+    expect((await change("develop", script, { version: "1.0.2" })).status).toBe(303);
+    expect(await catalogue()).toEqual([]);
+    expect((await change("grant-candidate", script, grant)).status).toBe(400);
+    expect((await change("revoke-candidate", script, grant)).status).toBe(303);
+    expect(await (await request(["catalog"])).json()).toContainEqual({ script, version: "1.0.0", available: true });
+    await change("revoke", script, grant);
+    await change("withdraw", script, { version: "1.0.0" });
+    await change("end-development", script, { version: "1.0.2" });
+  });
+
+  const packages = process.env.MATRIX_BUILDER_TEST_PACKAGES;
+  it.skipIf(!packages)("delivers three signed candidates with independent access", async () => {
+    vi.stubEnv("MATRIX_SCRIPT_PUBLISHER_PUBLIC_KEY", (await readFile(resolve(packages!, "publisher.txt"), "utf8")).trim());
+    const version = "0.0.1";
+    const grant = { account, expires: "", version };
+    const headers = { ...header, "X-Matrix-Launcher": "0.1.341" };
+    const nonce = "a".repeat(64);
+    const call = (path: string[], body?: string) => request(["candidate", ...path], body, headers);
+    const scripts = ["account-builder", "woodcutting", "mining"];
+    const paths = new Map<string, string[]>();
+    const jars = new Map<string, Buffer>();
+    state.admin = true;
+    for (const script of scripts) {
+      const file = (name: string) => readFile(resolve(packages!, "upload-" + script, name));
+      const manifest = await file("manifest.txt");
+      const jar = await file("matrix-" + script + "-script.jar");
+      const path = [script, version, createHash("sha256").update(manifest).digest("hex")];
+      paths.set(script, path);
+      jars.set(script, jar);
+      const form = new FormData();
+      form.set("action", "upload");
+      form.set("manifest", new Blob([new Uint8Array(manifest)]), "manifest.txt");
+      form.set("signature", new Blob([new Uint8Array(await file("signature.txt"))]), "signature.txt");
+      form.set("jar", new Blob([new Uint8Array(jar.subarray(1))]), "script.jar");
+      expect((await staffRequest(form)).status).toBe(400);
+      form.set("jar", new Blob([new Uint8Array(jar)]), "script.jar");
+      expect((await staffRequest(form)).status).toBe(303);
+      expect((await change("develop", script, { version })).status).toBe(303);
+      expect((await call(["offer", script])).status).toBe(403);
+      expect((await change("grant-candidate", script, grant)).status).toBe(303);
+      expect((await request(["candidate", "offer", script])).status).toBe(409);
+      expect((await call(["offer", script])).status).toBe(200);
+      expect((await request(["offer", script], undefined, headers)).status).toBe(403);
+      expect(Buffer.from(await (await call(["download", ...path])).arrayBuffer()).equals(jar)).toBe(true);
+      expect((await call(["start", script, version, "0".repeat(64)], nonce)).status).toBe(409);
+      expect((await call(["start", ...path], nonce)).status).toBe(200);
+      expect(await (await call(["catalog"])).json()).toHaveLength(paths.size);
+    }
+    if (process.env.MATRIX_BUILDER_JAVA) await checkPackagedClient(process.env.MATRIX_BUILDER_JAVA, packages!);
+    expect((await change("revoke-candidate", "mining", grant)).status).toBe(303);
+    await db.exec("UPDATE matrix_scripts.candidate_grants SET expires_at = now() WHERE script_id = 'woodcutting'");
+    for (const script of scripts.slice(1)) {
+      const path = paths.get(script)!;
+      expect((await call(["download", ...path])).status).toBe(403);
+      expect((await call(["start", ...path], nonce)).status).toBe(403);
+    }
+    expect((await call(["start", ...paths.get("account-builder")!], nonce)).status).toBe(200);
+    for (const script of scripts) {
+      expect((await change("publish", script, { version })).status).toBe(303);
+      expect((await request(["offer", script], undefined, headers)).status).toBe(403);
+      expect((await change("grant", script, grant)).status).toBe(303);
+      const path = paths.get(script)!;
+      const stable = await request(["download", ...path], undefined, headers);
+      expect(stable.status).toBe(200);
+      expect(Buffer.from(await stable.arrayBuffer()).equals(jars.get(script)!)).toBe(true);
+      expect((await request(["start", ...path], nonce, headers)).status).toBe(200);
+      expect((await call(["offer", script])).status).toBe(403);
+    }
+    expect(await (await call(["catalog"])).json()).toEqual([]);
+  }, 45_000);
 });
+
+// Optional offline contract test against Matrix's packaged candidate classes.
+async function checkPackagedClient(java: string, packages: string) {
+  const { createServer } = await import("node:http");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const path = req.url!;
+      const response = await serveMarket(new Request(origin + path, {
+        method: req.method, headers: req.headers as Record<string, string>,
+        body: chunks.length ? Buffer.concat(chunks).toString("ascii") : undefined,
+      }), path.slice("/api/matrix/scripts/".length).split("/"));
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      res.writeHead(500).end();
+    }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing loopback port");
+    const { stdout } = await promisify(execFile)(java, [
+      "@" + process.env.MATRIX_BUILDER_JAVA_ARGS, "http://127.0.0.1:" + address.port, packages,
+    ], { timeout: 30000 });
+    expect(stdout).toContain("PASS packaged candidate delivery");
+  } finally {
+    server.close();
+  }
+}

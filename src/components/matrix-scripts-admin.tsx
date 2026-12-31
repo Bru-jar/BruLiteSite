@@ -1,3 +1,4 @@
+import { candidateScripts, isCandidateScript } from "@/lib/matrix-script-package";
 import { scriptMarket } from "@/lib/matrix-script-market";
 import { PageHeader } from "@/components/ui";
 
@@ -53,7 +54,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
             {version && <form action={endpoint} method="post">
               <input type="hidden" name="script" value={script} />
               <input type="hidden" name="version" value={version} />
-              {script.startsWith("quest-") && !published &&
+              {(script.startsWith("quest-") || isCandidateScript(script)) && !published &&
                 <button className={input} name="action" value={testing ? "end-development" : "develop"}>
                   {testing ? "Stop testing" : "Release to testers"}
                 </button>}
@@ -64,6 +65,22 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
           </li>;
         })}
       </ul>
+    </section>
+    <section className="space-y-3" aria-labelledby="candidate-heading">
+      <h2 id="candidate-heading" className="text-lg font-semibold">Candidate access</h2>
+      <p>Grant each script separately for the selected version. Published access stays separate.</p>
+      {candidateScripts.map(script => {
+        const version = rows.find(row => row.id === script)?.development_version;
+        return <form key={script} action={endpoint} method="post" className={form}>
+          <span>{script} · {version || "No candidate"}</span>
+          <input type="hidden" name="script" value={script} />
+          <input type="hidden" name="version" value={version ?? ""} />
+          <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
+          <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
+          <button className={input} name="action" value="grant-candidate" disabled={!version}>Grant candidate</button>
+          <button className={input} name="action" value="revoke-candidate">Revoke candidate</button>
+        </form>;
+      })}
     </section>
     <section className="space-y-3" aria-labelledby="access-heading">
       <h2 id="access-heading" className="text-lg font-semibold">Account access</h2>

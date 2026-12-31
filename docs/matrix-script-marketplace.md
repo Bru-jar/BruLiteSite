@@ -38,3 +38,15 @@ A signed `quest-<SDK quest ID>` package with entry `example.matrix.QuestScript` 
 - `GET /api/matrix/scripts/catalog/quests` returns only effective, granted releases. The normal catalogue excludes quests for older launchers. Offer, download and start use the same effective release selection. No access is conferred by a cached catalogue.
 
 To include signed quest delivery in the offline marketplace suite, also set `MATRIX_QUEST_TEST_PACKAGES=1` and include test-signed `upload-quest-17` and `upload-quest-17229` at version 0.0.1, minimum launcher 0.0.1, under `MATRIX_SCRIPT_TEST_PACKAGES`. Use the same fixture key as Mining and Woodcutting.
+
+## Private Account Builder candidates
+
+For an existing database apply `scripts/matrix-scripts-builder.sql` after the Wintertodt migration and before deploying this change. New installations use `scripts/matrix-scripts.sql`. Neither creates any candidate grants.
+
+Upload a signed draft for each of `account-builder`, `woodcutting` and `mining`. Use **Release to testers** on each intended version. Under **Candidate access**, grant each required version to the individual Matrix account. Use the optional UTC expiry or revoke independently. A changed version requires a fresh grant. Stopping testing hides that version. Selecting the identical version again restores any unexpired grants unless revoked.
+
+The candidate launcher uses `/api/matrix/scripts/candidate/` for its catalogue, offers, downloads and start decisions for these scripts. Each request requires an authenticated session. Missing grants produce no listing and no fallback. The normal catalogue and ordinary access remain separate. Quest tester behaviour is unchanged.
+
+Promotion uses **Publish** on the same immutable package. It ends candidate selection for that release. Review existing published entitlements before promoting. No candidate grant becomes published access.
+
+Set `MATRIX_BUILDER_TEST_PACKAGES` to the offline Matrix verifier's synthetic offers directory for the signed package test. Optional `MATRIX_BUILDER_JAVA` and `MATRIX_BUILDER_JAVA_ARGS` specify the Java executable and argument file for the packaged loopback fixture. Never use production packages or credentials for this fixture.

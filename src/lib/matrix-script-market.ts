@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readMatrixAuthConfig, verifiedMatrixDesktopSession } from "@/lib/matrix-auth/handler";
 import { matrixAuthStore } from "@/lib/matrix-auth/store";
 import {
-  compatible, isQuest, isScript, jarLimit, manifestLimit, readScriptManifest, sdkCompatibility,
+  compatible, isCandidateScript, isQuest, isScript, jarLimit, manifestLimit, readScriptManifest, sdkCompatibility,
   packagePath, verifyScriptJar, versionPattern,
 } from "@/lib/matrix-script-package";
 import type { QuestId, ScriptId } from "@/lib/matrix-script-package";
@@ -57,22 +57,34 @@ export async function marketAccount(request: Request, market: Market) {
 type Release = { script_id: ScriptId; version: string; digest: string; manifest_digest: string;
   manifest: string; signature: string; entitled: boolean; development: boolean };
 
-async function effectiveReleases(market: Market, account: string, script?: ScriptId) {
+async function effectiveReleases(market: Market, account: string, script?: ScriptId, candidate = false) {
+  if (candidate) {
+    const rows = await market.sql`
+      SELECT r.*, true AS entitled, true AS development
+      FROM matrix_scripts.listings l
+      JOIN matrix_scripts.candidate_grants g ON g.script_id = l.id AND g.account_id = ${account}
+        AND (g.expires_at IS NULL OR g.expires_at > now())
+      JOIN matrix_scripts.releases r ON r.script_id = l.id AND r.version = l.development_version
+        AND r.version = g.version AND r.version IS DISTINCT FROM l.published_version
+      WHERE (${script ?? null}::text IS NULL OR l.id = ${script ?? null})
+      ORDER BY r.script_id`;
+    return rows as Release[];
+  }
   const rows = await market.sql`
     SELECT r.*, g.account_id IS NOT NULL AS entitled,
-      COALESCE(g.tester AND l.development_version = r.version, false) AS development
+      COALESCE(g.tester AND l.id LIKE 'quest-%' AND l.development_version = r.version, false) AS development
     FROM matrix_scripts.listings l
     LEFT JOIN matrix_scripts.grants g ON g.account_id = ${account} AND g.script_id = l.id
       AND (g.expires_at IS NULL OR g.expires_at > now())
     JOIN matrix_scripts.releases r ON r.script_id = l.id AND r.version =
-      COALESCE(CASE WHEN g.tester THEN l.development_version END, l.published_version)
+      COALESCE(CASE WHEN g.tester AND l.id LIKE 'quest-%' THEN l.development_version END, l.published_version)
     WHERE (${script ?? null}::text IS NULL OR l.id = ${script ?? null})
     ORDER BY r.script_id`;
   return rows as Release[];
 }
 
-export async function readCatalogue(market: Market, account: string) {
-  const rows = await effectiveReleases(market, account);
+export async function readCatalogue(market: Market, account: string, candidate = false) {
+  const rows = await effectiveReleases(market, account, undefined, candidate);
   return rows.filter((row): row is Release & { script_id: Exclude<ScriptId, QuestId> } => !isQuest(row.script_id)).map(row => ({ script: row.script_id, version: row.version, available: row.entitled,
     ...(catalogueArtwork.has(row.script_id) ? { image: `/matrix-script-art/${row.script_id}.png` } : {}) }));
 }
@@ -81,13 +93,19 @@ export async function serveMarket(request: Request, operation: string[]) {
   const market = scriptMarket();
   const account = await marketAccount(request, market);
   if (!account) return reply("Sign in to Matrix before starting scripts.", 401);
+  const candidate = operation[0] === "candidate";
+  if (candidate) operation = operation.slice(1);
   const [action, script, version, digest] = operation;
+  if (candidate && !(action === "catalog" && operation.length === 1) &&
+      !(["offer", "download", "start"].includes(action) && isCandidateScript(script))) {
+    return reply("Unknown candidate operation.", 404);
+  }
   if (action === "statistics" && operation.length === 1) return serveStatistics(request, market, account);
   const nonce = request.method === "POST" && action === "start"
     ? (await boundedBody(request, 64)).toString("ascii") : "";
   if (request.method === "POST" && !/^[0-9a-f]{64}$/.test(nonce)) return reply("Invalid start request.", 400);
   if (request.method === "GET" && action === "catalog" && operation.length === 1) {
-    const catalogue = await readCatalogue(market, account);
+    const catalogue = await readCatalogue(market, account, candidate);
     if (request.headers.get("accept") === "text/plain") {
       return new Response(["MATRIX-SCRIPT-CATALOG-1", ...catalogue.map(row =>
         [row.script, row.version, row.available, Boolean(row.image)].join("\t")), ""].join("\n"),
@@ -101,7 +119,7 @@ export async function serveMarket(request: Request, operation: string[]) {
       [row.script_id, row.version, row.development ? "development" : "published"].join("\t")), ""].join("\n"));
   }
   if (!isScript(script)) return reply("Unknown script.", 404);
-  const [row] = await effectiveReleases(market, account, script);
+  const [row] = await effectiveReleases(market, account, script, candidate);
   if (!row?.entitled) return reply("This script is unavailable for your Matrix account.", 403);
   const manifest = readScriptManifest(Buffer.from(row.manifest, "utf8"), row.signature, market.key);
   if (manifest.script !== script || manifest.version !== row.version || manifest.digest !== row.digest ||
@@ -226,7 +244,7 @@ export async function updateMarket(market: Market, actor: string, form: FormData
   if (action === "upload") return storeRelease(market, actor, form);
   const script = form.get("script");
   if (!isScript(script)) throw new Error("Unknown script.");
-  if (isQuest(script) && (action === "develop" || action === "end-development")) {
+  if ((isQuest(script) || isCandidateScript(script)) && (action === "develop" || action === "end-development")) {
     const version = form.get("version");
     if (typeof version !== "string" || !versionPattern.test(version)) throw new Error("Invalid release version.");
     const selected = action === "develop" ? version : null;
@@ -259,6 +277,14 @@ export async function updateMarket(market: Market, actor: string, form: FormData
   }
   const account = form.get("account");
   if (typeof account !== "string" || !accountId.test(account)) throw new Error("Invalid Matrix account ID.");
+  if (action === "revoke-candidate" && isCandidateScript(script)) {
+    await market.sql`WITH changed AS (
+      DELETE FROM matrix_scripts.candidate_grants WHERE account_id = ${account} AND script_id = ${script}
+      RETURNING script_id, version
+    ) INSERT INTO matrix_scripts.audit (actor, action, script_id, detail)
+      SELECT ${actor}, ${action}, script_id, ${account} || ' ' || version FROM changed`;
+    return;
+  }
   if (action === "revoke") {
     await market.sql`WITH changed AS (
       DELETE FROM matrix_scripts.grants WHERE account_id = ${account} AND script_id = ${script}
@@ -268,12 +294,29 @@ export async function updateMarket(market: Market, actor: string, form: FormData
     return;
   }
   const tester = action === "grant-test" && isQuest(script);
-  if (!tester && action !== "grant") throw new Error("Invalid marketplace action.");
+  const candidate = action === "grant-candidate" && isCandidateScript(script);
+  if (!candidate && !tester && action !== "grant") throw new Error("Invalid marketplace action.");
   const requested = form.get("expires");
   if (typeof requested !== "string") throw new Error("Invalid expiry.");
   const expires = requested ? new Date(requested + "T23:59:59.999Z") : null;
   if (expires && (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || !Number.isFinite(expires.valueOf()) ||
       expires.toISOString().slice(0, 10) !== requested || expires <= new Date())) throw new Error("Invalid expiry.");
+  if (candidate) {
+    const version = form.get("version");
+    if (typeof version !== "string" || !versionPattern.test(version)) throw new Error("Invalid release version.");
+    const rows = await market.sql`WITH changed AS (
+      INSERT INTO matrix_scripts.candidate_grants (account_id, script_id, version, expires_at)
+      SELECT ${account}, id, development_version, ${expires?.toISOString() ?? null}
+      FROM matrix_scripts.listings WHERE id = ${script} AND development_version = ${version}
+        AND published_version IS DISTINCT FROM ${version}
+      ON CONFLICT (account_id, script_id) DO UPDATE SET version = excluded.version, expires_at = excluded.expires_at
+      RETURNING script_id
+    ) INSERT INTO matrix_scripts.audit (actor, action, script_id, detail)
+      SELECT ${actor}, ${action}, script_id, ${account + " " + version + (expires ? " until " + expires.toISOString() : "")}
+      FROM changed RETURNING id`;
+    if (rows.length !== 1) throw new Error("Candidate selection changed.");
+    return;
+  }
   await market.sql`WITH changed AS (
     INSERT INTO matrix_scripts.grants (account_id, script_id, expires_at, tester)
     VALUES (${account}, ${script}, ${expires?.toISOString() ?? null}, ${tester})

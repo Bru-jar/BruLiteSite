@@ -9,8 +9,14 @@ export const scriptEntries = {
   "motherlode-mine": "example.matrix.MotherlodeMineScript",
   woodcutting: "example.matrix.WoodcuttingScript",
   thieving: "example.matrix.ThievingScript",
+  "account-builder": "example.matrix.AccountBuilderScript",
   wintertodt: "example.matrix.WintertodtScript",
 } as const;
+export const candidateScripts = ["account-builder", "woodcutting", "mining"] as const;
+export function isCandidateScript(value: unknown) {
+  return candidateScripts.some(id => id === value);
+}
+
 export type QuestId = `quest-${number}`;
 export type ScriptId = keyof typeof scriptEntries | QuestId;
 export function isQuest(value: unknown): value is QuestId {
