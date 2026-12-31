@@ -50,3 +50,11 @@ The candidate launcher uses `/api/matrix/scripts/candidate/` for its catalogue, 
 Promotion uses **Publish** on the same immutable package. It ends candidate selection for that release. Review existing published entitlements before promoting. No candidate grant becomes published access.
 
 Set `MATRIX_BUILDER_TEST_PACKAGES` to the offline Matrix verifier's synthetic offers directory for the signed package test. Optional `MATRIX_BUILDER_JAVA` and `MATRIX_BUILDER_JAVA_ARGS` specify the Java executable and argument file for the packaged loopback fixture. Never use production packages or credentials for this fixture.
+
+## Marketplace covers
+
+For an existing database apply `scripts/matrix-script-artwork.sql` before enabling uploads. New installations include the nullable digest in `matrix-scripts.sql`. A missing column leaves catalogue reads on the built-in covers. Keep the same `MATRIX_SCRIPT_STORAGE=r2`, package namespace, private bucket and server credentials as script downloads.
+
+Staff can add, replace or reset one public cover per non-quest listing. Covers are shared across published and candidate versions. Use a 720 × 320 image (9:4). PNG, JPEG and WebP uploads are limited to 2,000,000 bytes and 16 megapixels. The server fits the entire image, strips metadata and produces a PNG, using 450 × 200 indexed PNG for large output. The launcher limit is 250,000 bytes.
+
+Objects are immutable under `matrix/script-market/<namespace>/<script>/artwork/<sha256>.png`. Only the current digest is served through `/matrix-script-art/<script>.png` without authentication or redirects. Reset restores bundled artwork for Mining, Motherlode Mine and Woodcutting and removes the catalogue image flag for other listings. Reset leaves old objects private. Artwork changes are audited independently of release and grant actions.

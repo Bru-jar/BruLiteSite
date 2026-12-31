@@ -34,18 +34,20 @@ test("published and candidate precede collapsed history with original version ac
   const cards = html.match(/<article[^>]*>.*?<\/article>/g) ?? [];
   const builders = cards.filter(card => card.includes("account-builder"));
   expect(builders).toHaveLength(1);
-  const [current, history] = builders[0].split("<details");
+  expect(builders[0]).toContain('value="set-artwork"');
+  expect(cards.find(card => card.includes("quest-17229"))).not.toContain("set-artwork");
+  const [current, history] = builders[0].split("</details>")[1].split("<details");
   expect(current).toMatch(/0\.0\.2.*Published.*withdraw.*0\.0\.3.*Candidate.*end-development.*publish/);
   expect(history.split(">")[0]).not.toContain("open");
   expect(history).toContain("Version history (2)");
   expect(history).toMatch(/name="version" value="0\.0\.4".*develop.*publish.*name="version" value="0\.0\.1".*develop.*publish/);
-  expect(builders[0].match(/name="script" value="account-builder"/g)).toHaveLength(4);
+  expect(builders[0].match(/name="script" value="account-builder"/g)).toHaveLength(5);
   expect(cards.find(card => card.includes("thieving"))).not.toContain('value="develop"');
 });
 
 test("search accepts titles, signed IDs and versions, expanding only version matches", () => {
   const group = {
-    id: "quest-17229", title: "Daddy's Home", canTest: true,
+    id: "quest-17229", title: "Daddy's Home", canTest: true, customArtwork: false,
     published: "0.0.3", candidate: "0.0.4", history: ["0.0.2", "0.0.1"],
   };
   expect(searchReleases([group], " DADDY home ")).toEqual([{ group, history: group.history, expand: false }]);

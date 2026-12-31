@@ -38,6 +38,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { POST } from "@/app/api/admin/matrix-scripts/route";
+import { GET as artworkGET } from "@/app/matrix-script-art/[file]/route";
 import { serveMarket } from "@/lib/matrix-script-market";
 
 function staffRequest(body: FormData, customOrigin = origin) {
@@ -69,6 +70,7 @@ it("upgrades the script catalogue through Builder and preserves the existing rel
   try {
     await registry.exec(await readFile("scripts/matrix-scripts.sql", "utf8"));
     await registry.exec(`
+      ALTER TABLE matrix_scripts.listings DROP COLUMN artwork_digest;
       DROP TABLE matrix_scripts.candidate_grants;
       DELETE FROM matrix_scripts.listings WHERE id IN ('account-builder', 'motherlode-mine', 'thieving', 'wintertodt');
       ALTER TABLE matrix_scripts.listings DROP COLUMN development_version;
@@ -96,6 +98,9 @@ it("upgrades the script catalogue through Builder and preserves the existing rel
     const builder = await readFile("scripts/matrix-scripts-builder.sql", "utf8");
     await registry.exec(builder);
     await registry.exec(builder);
+    const artwork = await readFile("scripts/matrix-script-artwork.sql", "utf8");
+    await registry.exec(artwork);
+    await registry.exec(artwork);
     const listings = await registry.query("SELECT id, published_version FROM matrix_scripts.listings ORDER BY id");
     expect(listings.rows).toEqual([
       { id: "account-builder", published_version: null },
@@ -181,6 +186,81 @@ describe("Matrix desktop script service", () => {
       await db.exec(`
         UPDATE matrix_scripts.listings SET published_version = NULL WHERE id = 'mining';
         DELETE FROM matrix_scripts.releases WHERE script_id = 'mining' AND version = '0.0.1';
+      `);
+    }
+  });
+
+  it("serves only verified cover PNGs through the launcher path using the private R2 package store", async () => {
+    const script = "account-builder";
+    const get = (file = script + ".png") => artworkGET(new Request(origin + "/matrix-script-art/" + file),
+      { params: Promise.resolve({ file }) });
+    const form = new FormData();
+    form.set("action", "set-artwork");
+    form.set("script", script);
+    const source = await readFile("public/matrix-script-defaults/mining.png");
+    form.set("artwork", new File([new Uint8Array(source)], "cover.png"));
+    const client: { send(command: GetObjectCommand | PutObjectCommand): Promise<unknown> } = S3Client.prototype;
+    const send = vi.spyOn(client, "send").mockRejectedValue(new Error("Unexpected storage request"));
+    try {
+      vi.stubEnv("MATRIX_SCRIPT_STORAGE", "r2");
+      vi.stubEnv("MATRIX_R2_ACCOUNT_ID", "e".repeat(32));
+      vi.stubEnv("MATRIX_R2_PACKAGES_ACCESS_KEY_ID", "fixture");
+      vi.stubEnv("MATRIX_R2_PACKAGES_SECRET_ACCESS_KEY", "fixture");
+      await db.exec(`
+        INSERT INTO matrix_scripts.releases (script_id, version, digest, manifest_digest, manifest, signature)
+          VALUES ('account-builder','0.0.1','x','x','x','x'), ('account-builder','0.0.2','y','y','y','y');
+        UPDATE matrix_scripts.listings SET published_version='0.0.1', development_version='0.0.2' WHERE id='account-builder';
+        INSERT INTO matrix_scripts.candidate_grants (script_id, version, account_id)
+          VALUES ('account-builder','0.0.2','123456789012345678');
+      `);
+      state.admin = false;
+      expect((await staffRequest(form)).status).toBe(403);
+      state.admin = true;
+      expect((await staffRequest(form, "https://other.invalid")).status).toBe(403);
+      expect((await get("quest-81.png")).status).toBe(404);
+      expect((await get("../script.jar")).status).toBe(404);
+      expect(Buffer.from(await (await get("mining.png")).arrayBuffer())).toEqual(source);
+      expect(send).not.toHaveBeenCalled();
+      send.mockResolvedValueOnce({});
+      expect((await staffRequest(form)).status).toBe(303);
+      const put = send.mock.calls[0][0] as PutObjectCommand;
+      expect(put).toBeInstanceOf(PutObjectCommand);
+      const png = Buffer.from(put.input.Body as Uint8Array);
+      const hash = createHash("sha256").update(png).digest("hex");
+      expect(put.input).toMatchObject({ Bucket: "matrix-packages", IfNoneMatch: "*",
+        Key: "matrix/script-market/preview-fixture/account-builder/artwork/" + hash + ".png" });
+      expect(png.length).toBeLessThanOrEqual(250_000);
+      expect(png.subarray(0, 16).toString("hex")).toBe("89504e470d0a1a0a0000000d49484452");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([720, 320]);
+      const read = (bytes: Buffer) => ({ Body: { transformToWebStream: () => new Response(new Uint8Array(bytes)).body } });
+      send.mockResolvedValueOnce(read(png));
+      const response = await get();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+      expect(send.mock.calls[1][0]).toBeInstanceOf(GetObjectCommand);
+      expect(send.mock.calls[1][0].input.Key).toBe(put.input.Key);
+      send.mockResolvedValueOnce(read(Buffer.from("bad bytes")));
+      expect((await get()).status).toBe(503);
+      expect(await (await catalogueRequest("text/plain")).text()).toContain("account-builder\t0.0.1\tfalse\ttrue");
+      const candidate = await serveMarket(new Request(origin + "/api/matrix/scripts/candidate/catalog",
+        { headers: { ...header, Accept: "text/plain" } }), ["candidate", "catalog"]);
+      expect(await candidate.text()).toContain("account-builder\t0.0.2\ttrue\ttrue");
+      form.set("artwork", new File(["<svg/>"], "fake.png", { type: "image/png" }));
+      expect((await staffRequest(form)).status).toBe(400);
+      expect((await change("set-artwork", "quest-81", {})).status).toBe(400);
+      expect((await change("reset-artwork", script, {})).status).toBe(303);
+      expect((await get()).status).toBe(404);
+      expect(await (await catalogueRequest("text/plain")).text()).toContain("account-builder\t0.0.1\tfalse\tfalse");
+    } finally {
+      send.mockRestore();
+      state.admin = false;
+      vi.stubEnv("MATRIX_SCRIPT_STORAGE", "blob");
+      await db.exec(`
+        DELETE FROM matrix_scripts.candidate_grants WHERE script_id='account-builder';
+        UPDATE matrix_scripts.listings SET published_version=NULL, development_version=NULL, artwork_digest=NULL WHERE id='account-builder';
+        DELETE FROM matrix_scripts.releases WHERE script_id='account-builder';
+        DELETE FROM matrix_scripts.audit WHERE action IN ('set-artwork','reset-artwork');
       `);
     }
   });

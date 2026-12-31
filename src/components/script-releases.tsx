@@ -1,11 +1,13 @@
 "use client";
 
+import { ScriptArtwork } from "./script-artwork";
 import { useState } from "react";
 
 export type ScriptGroup = {
   id: string;
   title: string;
   canTest: boolean;
+  customArtwork: boolean;
   published: string | null;
   candidate: string | null;
   history: string[];
@@ -65,6 +67,7 @@ export function ScriptReleases({ groups, endpoint }: { groups: ScriptGroup[]; en
         <h3 className="py-1 font-semibold">{title}
           {title !== id && <span className="ml-2 text-sm font-normal text-muted">{id}</span>}
         </h3>
+        {!id.startsWith("quest-") && <ScriptArtwork id={id} custom={group.customArtwork} endpoint={endpoint} />}
         {published && release(published)}
         {candidate && candidate !== published && release(candidate)}
         {!published && !candidate && <p className="py-1 text-sm text-muted">

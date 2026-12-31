@@ -17,7 +17,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
   const list = async () => {
     const market = scriptMarket();
     return market.sql`
-      SELECT l.id, l.published_version, l.development_version, r.version
+      SELECT l.id, to_jsonb(l)->>'artwork_digest' AS artwork_digest, l.published_version, l.development_version, r.version
       FROM matrix_scripts.listings l
       LEFT JOIN matrix_scripts.releases r ON r.script_id = l.id
       ORDER BY l.id, r.created_at DESC`;
@@ -35,7 +35,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
     let group = groups.get(id);
     if (!group) {
       group = {
-        id, title: label(id), canTest: id.startsWith("quest-") || isCandidateScript(id),
+        id, customArtwork: Boolean(row.artwork_digest), title: label(id), canTest: id.startsWith("quest-") || isCandidateScript(id),
         published: null, candidate: null, history: [],
       };
       groups.set(id, group);

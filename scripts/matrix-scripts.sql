@@ -3,7 +3,8 @@ CREATE SCHEMA IF NOT EXISTS matrix_scripts;
 CREATE TABLE IF NOT EXISTS matrix_scripts.listings (
     id text PRIMARY KEY CONSTRAINT listings_id_check CHECK (id IN ('mining', 'motherlode-mine', 'woodcutting', 'thieving', 'wintertodt', 'account-builder') OR id ~ '^quest-(0|[1-9][0-9]{0,8})$'),
     published_version text,
-    development_version text
+    development_version text,
+    artwork_digest text CHECK (artwork_digest IS NULL OR (artwork_digest ~ '^[0-9a-f]{64}$' AND id NOT LIKE 'quest-%'))
 );
 INSERT INTO matrix_scripts.listings (id) VALUES ('mining'), ('motherlode-mine'), ('woodcutting'), ('thieving'), ('wintertodt'), ('account-builder') ON CONFLICT DO NOTHING;
 

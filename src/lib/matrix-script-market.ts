@@ -1,3 +1,5 @@
+import { artworkUrl, defaultArtwork } from "./matrix-artwork";
+import { artworkPath, normalizeArtwork } from "./matrix-artwork-server";
 import { neon } from "@neondatabase/serverless";
 import { packageStore } from "@/lib/matrix-package-store";
 import { randomUUID } from "node:crypto";
@@ -5,7 +7,7 @@ import { readMatrixAuthConfig, verifiedMatrixDesktopSession } from "@/lib/matrix
 import { matrixAuthStore } from "@/lib/matrix-auth/store";
 import {
   compatible, isCandidateScript, isQuest, isScript, jarLimit, manifestLimit, readScriptManifest, sdkCompatibility,
-  packagePath, verifyScriptJar, versionPattern,
+  packagePath, sha256, verifyScriptJar, versionPattern,
 } from "@/lib/matrix-script-package";
 import type { QuestId, ScriptId } from "@/lib/matrix-script-package";
 
@@ -22,9 +24,8 @@ export function scriptMarket() {
   return { sql: neon(database), packages: packageStore(), key, namespace };
 }
 type Market = ReturnType<typeof scriptMarket>;
-const catalogueArtwork = new Set(["mining", "woodcutting", "motherlode-mine"]);
 
-export async function boundedBody(request: Request, limit: number) {
+export async function boundedBody(request: Request | Response, limit: number) {
   const length = request.headers.get("content-length");
   if (length && (!/^\d+$/.test(length) || Number(length) > limit)) throw new Error("Request is too large.");
   if (!request.body) throw new Error("Missing request body.");
@@ -54,13 +55,13 @@ export async function marketAccount(request: Request, market: Market) {
     matrixAuthStore((statement, parameters) => market.sql.query(statement, parameters)));
 }
 
-type Release = { script_id: ScriptId; version: string; digest: string; manifest_digest: string;
+type Release = { artwork_digest: string | null; script_id: ScriptId; version: string; digest: string; manifest_digest: string;
   manifest: string; signature: string; entitled: boolean; development: boolean };
 
 async function effectiveReleases(market: Market, account: string, script?: ScriptId, candidate = false) {
   if (candidate) {
     const rows = await market.sql`
-      SELECT r.*, true AS entitled, true AS development
+      SELECT r.*, to_jsonb(l)->>'artwork_digest' AS artwork_digest, true AS entitled, true AS development
       FROM matrix_scripts.listings l
       JOIN matrix_scripts.candidate_grants g ON g.script_id = l.id AND g.account_id = ${account}
         AND (g.expires_at IS NULL OR g.expires_at > now())
@@ -71,7 +72,7 @@ async function effectiveReleases(market: Market, account: string, script?: Scrip
     return rows as Release[];
   }
   const rows = await market.sql`
-    SELECT r.*, g.account_id IS NOT NULL AS entitled,
+    SELECT r.*, to_jsonb(l)->>'artwork_digest' AS artwork_digest, g.account_id IS NOT NULL AS entitled,
       COALESCE(g.tester AND l.id LIKE 'quest-%' AND l.development_version = r.version, false) AS development
     FROM matrix_scripts.listings l
     LEFT JOIN matrix_scripts.grants g ON g.account_id = ${account} AND g.script_id = l.id
@@ -86,7 +87,7 @@ async function effectiveReleases(market: Market, account: string, script?: Scrip
 export async function readCatalogue(market: Market, account: string, candidate = false) {
   const rows = await effectiveReleases(market, account, undefined, candidate);
   return rows.filter((row): row is Release & { script_id: Exclude<ScriptId, QuestId> } => !isQuest(row.script_id)).map(row => ({ script: row.script_id, version: row.version, available: row.entitled,
-    ...(catalogueArtwork.has(row.script_id) ? { image: `/matrix-script-art/${row.script_id}.png` } : {}) }));
+    ...(row.artwork_digest || defaultArtwork.has(row.script_id) ? { image: artworkUrl(row.script_id) } : {}) }));
 }
 
 export async function serveMarket(request: Request, operation: string[]) {
@@ -191,6 +192,18 @@ export async function readRunTotals(market: Market, account: string) {
   };
 }
 
+async function createImmutable(market: Market, pathname: string, bytes: Buffer) {
+  try {
+    await market.packages.create(pathname, bytes);
+  } catch (error) {
+    // A previous upload may have stored the object before the database write completed.
+    const stream = await market.packages.read(pathname).catch(() => null);
+    if (!stream) throw error;
+    const stored = await boundedBody(new Response(stream), bytes.length);
+    if (!stored.equals(bytes)) throw error;
+  }
+}
+
 export async function storeRelease(market: Market, actor: string, form: FormData) {
   const jarFile = form.get("jar");
   const manifestFile = form.get("manifest");
@@ -211,17 +224,7 @@ export async function storeRelease(market: Market, actor: string, form: FormData
     return;
   }
   const pathname = packagePath(market.namespace, manifest.script, manifest.version, manifest.digest);
-  try {
-    await market.packages.create(pathname, bytes);
-  } catch (error) {
-    // A previous upload may have stored the object before the database write completed.
-    const stream = await market.packages.read(pathname).catch(() => null);
-    if (!stream) throw error;
-    const stored = await boundedBody(new Request("https://matrix.invalid", {
-      method: "POST", body: stream, duplex: "half",
-    } as RequestInit), manifest.size);
-    if (!stored.equals(bytes)) throw error;
-  }
+  await createImmutable(market, pathname, bytes);
   if (isQuest(manifest.script)) {
     await market.sql`INSERT INTO matrix_scripts.listings (id) VALUES (${manifest.script}) ON CONFLICT DO NOTHING`;
   }
@@ -244,6 +247,21 @@ export async function updateMarket(market: Market, actor: string, form: FormData
   if (action === "upload") return storeRelease(market, actor, form);
   const script = form.get("script");
   if (!isScript(script)) throw new Error("Unknown script.");
+  if (action === "set-artwork" || action === "reset-artwork") {
+    if (isQuest(script)) throw new Error("Unsupported quest artwork.");
+    let digest = null;
+    if (action === "set-artwork") {
+      const png = await normalizeArtwork(form.get("artwork"));
+      digest = sha256(png);
+      await createImmutable(market, artworkPath(market.namespace, script, digest), png);
+    }
+    const rows = await market.sql`WITH changed AS (
+      UPDATE matrix_scripts.listings SET artwork_digest = ${digest} WHERE id = ${script} RETURNING id
+    ) INSERT INTO matrix_scripts.audit (actor, action, script_id, detail)
+      SELECT ${actor}, ${action}, id, ${digest ?? "default"} FROM changed RETURNING id`;
+    if (!rows.length) throw new Error("Unknown script.");
+    return;
+  }
   if ((isQuest(script) || isCandidateScript(script)) && (action === "develop" || action === "end-development")) {
     const version = form.get("version");
     if (typeof version !== "string" || !versionPattern.test(version)) throw new Error("Invalid release version.");
