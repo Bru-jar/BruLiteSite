@@ -1,3 +1,4 @@
+import { ScriptReleases, type ScriptGroup } from "./script-releases";
 import { candidateScripts, isCandidateScript } from "@/lib/matrix-script-package";
 import { scriptMarket } from "@/lib/matrix-script-market";
 import { PageHeader } from "@/components/ui";
@@ -28,6 +29,24 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
       <p role="alert">The Matrix script marketplace is unavailable.</p></div>;
   }
 
+  const groups = new Map<string, ScriptGroup>();
+  for (const row of rows) {
+    const id = String(row.id);
+    let group = groups.get(id);
+    if (!group) {
+      group = {
+        id, title: label(id), canTest: id.startsWith("quest-") || isCandidateScript(id),
+        published: null, candidate: null, history: [],
+      };
+      groups.set(id, group);
+    }
+    if (!row.version) continue;
+    const version = String(row.version);
+    if (row.published_version === version) group.published = version;
+    if (row.development_version === version) group.candidate = version;
+    if (version !== group.published && version !== group.candidate) group.history.push(version);
+  }
+
   return <div className="space-y-8">
     <PageHeader title="Matrix scripts" subtitle="Publishing and account access" />
     {saved && <p role="status">Marketplace update saved.</p>}
@@ -41,31 +60,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
         <button className={input} type="submit">Upload draft</button>
       </form>
     </section>
-    <section className="space-y-3" aria-labelledby="versions-heading">
-      <h2 id="versions-heading" className="text-lg font-semibold">Releases</h2>
-      <ul className="space-y-2">
-        {rows.map(row => {
-          const script = String(row.id);
-          const version = row.version ? String(row.version) : null;
-          const testing = version !== null && row.development_version === version;
-          const published = version !== null && row.published_version === version;
-          return <li key={script + ":" + (version ?? "")} className="flex flex-wrap items-center gap-3">
-            <span>{label(script)} {version ?? "has no releases"} {testing && "Development "} {published && "· Published"}</span>
-            {version && <form action={endpoint} method="post">
-              <input type="hidden" name="script" value={script} />
-              <input type="hidden" name="version" value={version} />
-              {(script.startsWith("quest-") || isCandidateScript(script)) && !published &&
-                <button className={input} name="action" value={testing ? "end-development" : "develop"}>
-                  {testing ? "Stop testing" : "Release to testers"}
-                </button>}
-              <button className={input} name="action" value={published ? "withdraw" : "publish"}>
-                {published ? "Withdraw" : "Publish"}
-              </button>
-            </form>}
-          </li>;
-        })}
-      </ul>
-    </section>
+    <ScriptReleases groups={Array.from(groups.values())} endpoint={endpoint} />
     <section className="space-y-3" aria-labelledby="candidate-heading">
       <h2 id="candidate-heading" className="text-lg font-semibold">Candidate access</h2>
       <p>Grant each script separately for the selected version. Published access stays separate.</p>
@@ -88,7 +83,7 @@ export async function MatrixScriptsAdmin({ endpoint, saved }: { endpoint: string
       <form action={endpoint} method="post" className={form}>
         <label className="grid gap-1">Matrix account Discord ID <input className={input} name="account" pattern="[0-9]{17,20}" required /></label>
         <label className="grid gap-1">Script <select className={input} name="script">
-          {Array.from(new Set(rows.map(row => String(row.id)))).map(id =>
+          {Array.from(groups.keys()).map(id =>
             <option key={id} value={id}>{label(id, id.replaceAll("-", " "))}</option>)}
         </select></label>
         <label className="grid gap-1">Expiry date (UTC, optional) <input className={input} type="date" name="expires" /></label>
